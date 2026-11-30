@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.dto.*;
+import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.entity.*;
 import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.*;
@@ -298,6 +299,10 @@ public class EventoService {
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
 
         Desconto desconto = calcularDesconto(dto, subtotal);
+        if (desconto.valor().signum() > 0) {
+            // Falha antes de gravar qualquer coisa; o autorizador é sempre o usuário logado.
+            autorizadorDoDesconto();
+        }
         BigDecimal total = subtotal.subtract(desconto.valor());
         List<ParcelaPagamento> parcelas = planejarPagamentos(dto, total);
         BigDecimal valorFiado = calcularValorFiado(dto, parcelas, total);
@@ -324,12 +329,7 @@ public class EventoService {
         evento.setStatus(StatusVenda.CONCLUIDA);
         evento.setValoresEstimados(false);
         if (desconto.valor().signum() > 0) {
-            Funcionario autorizador = funcionario;
-            if (dto.idFuncionarioDesconto() != null) {
-                autorizador = funcionarioRepository.findById(dto.idFuncionarioDesconto())
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário do desconto não encontrado"));
-            }
-            evento.setFuncionarioDesconto(autorizador);
+            evento.setFuncionarioDesconto(autorizadorDoDesconto());
         }
 
         if (cliente != null) {
@@ -414,6 +414,17 @@ public class EventoService {
         }
 
         return eventoSalvo;
+    }
+
+    // O desconto exige a permissão e é atribuído a quem está logado; o id enviado pelo cliente é ignorado.
+    private Funcionario autorizadorDoDesconto() {
+        if (!UsuarioLogado.temPermissao(PermissaoCodigo.VENDAS_DESCONTO)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para conceder desconto");
+        }
+        String email = UsuarioLogado.email()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+        return funcionarioRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
     }
 
     private record Desconto(DescontoTipo tipo, BigDecimal percentual, BigDecimal valor) {

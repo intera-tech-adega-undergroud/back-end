@@ -2,6 +2,10 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.config.TokenService;
 import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
+import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
+import com.intera.adegaunderground.dto.PerfilAcessoDTO;
+import com.intera.adegaunderground.dto.RedefinirSenhaDTO;
+import com.intera.adegaunderground.entity.PerfilAcesso;
 import com.intera.adegaunderground.dto.FuncionarioResponseDTO;
 import com.intera.adegaunderground.dto.LoginResponseDTO;
 import com.intera.adegaunderground.entity.Funcionario;
@@ -16,6 +20,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 @SecurityRequirement(name = "bearerAuth")
@@ -43,13 +49,80 @@ public class FuncionarioController {
     ) {
         Funcionario criado = funcionarioService.cadastrar(dto, authentication.getName());
 
-        return ResponseEntity.status(201).body(
-                new FuncionarioResponseDTO(
-                        criado.getIdFuncionario(),
-                        criado.getNomeUsuario(),
-                        criado.getEmail(),
-                        funcionarioService.nomesDasPermissoes(criado)
-                )
+        return ResponseEntity.status(201).body(paraResposta(criado));
+    }
+
+    @Operation(summary = "Listar funcionários (ativos e desativados) com suas permissões")
+    @GetMapping
+    public ResponseEntity<List<FuncionarioResponseDTO>> listar() {
+        return ResponseEntity.ok(
+                funcionarioService.listar().stream().map(this::paraResposta).toList()
+        );
+    }
+
+    @Operation(summary = "Listar os perfis prontos (atalhos de permissões) para o cadastro")
+    @GetMapping("/perfis")
+    public ResponseEntity<List<PerfilAcessoDTO>> perfis() {
+        return ResponseEntity.ok(
+                Arrays.stream(PerfilAcesso.values())
+                        .map(p -> new PerfilAcessoDTO(p.name(), p.getNome(), p.getPermissoes()))
+                        .toList()
+        );
+    }
+
+    @Operation(summary = "Editar nome, telefone e permissões de um funcionário")
+    @PutMapping("/{id}")
+    public ResponseEntity<FuncionarioResponseDTO> editar(
+            @PathVariable Integer id,
+            @Valid @RequestBody FuncionarioEdicaoDTO dto,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(
+                paraResposta(funcionarioService.editar(id, dto, authentication.getName()))
+        );
+    }
+
+    @Operation(summary = "Desativar um funcionário (o histórico é preservado)")
+    @PatchMapping("/{id}/desativar")
+    public ResponseEntity<FuncionarioResponseDTO> desativar(
+            @PathVariable Integer id,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(
+                paraResposta(funcionarioService.desativar(id, authentication.getName()))
+        );
+    }
+
+    @Operation(summary = "Reativar um funcionário desativado")
+    @PatchMapping("/{id}/reativar")
+    public ResponseEntity<FuncionarioResponseDTO> reativar(
+            @PathVariable Integer id,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(
+                paraResposta(funcionarioService.reativar(id, authentication.getName()))
+        );
+    }
+
+    @Operation(summary = "Redefinir a senha de um funcionário (senha temporária definida pelo administrador)")
+    @PatchMapping("/{id}/senha")
+    public ResponseEntity<Void> redefinirSenha(
+            @PathVariable Integer id,
+            @Valid @RequestBody RedefinirSenhaDTO dto,
+            Authentication authentication
+    ) {
+        funcionarioService.redefinirSenha(id, dto.novaSenha(), authentication.getName());
+        return ResponseEntity.noContent().build();
+    }
+
+    private FuncionarioResponseDTO paraResposta(Funcionario f) {
+        return new FuncionarioResponseDTO(
+                f.getIdFuncionario(),
+                f.getNomeUsuario(),
+                f.getEmail(),
+                f.getCelular(),
+                funcionarioService.nomesDasPermissoes(f),
+                !Boolean.FALSE.equals(f.getAtivo())
         );
     }
 
@@ -84,4 +157,4 @@ public class FuncionarioController {
 
         return ResponseEntity.status(401).build();
     } // Fim do método de login
-}
+}

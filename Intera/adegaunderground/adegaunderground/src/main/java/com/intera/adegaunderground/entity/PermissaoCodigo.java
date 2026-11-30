@@ -13,6 +13,7 @@ public final class PermissaoCodigo {
     public static final String PRODUTOS_VER = "produtos_ver";
     public static final String PRODUTOS_CRIAR = "produtos_criar";
     public static final String PRODUTOS_EXCLUIR = "produtos_excluir";
+    public static final String PRODUTOS_PRECO = "produtos_preco";
 
     public static final String ESTOQUE_VER = "estoque_ver";
     public static final String ESTOQUE_ENTRADA = "estoque_entrada";
@@ -27,7 +28,7 @@ public final class PermissaoCodigo {
 
     public static final List<String> TODAS = List.of(
             USUARIOS_VER, USUARIOS_CRIAR, USUARIOS_EDITAR, USUARIOS_DESATIVAR, USUARIOS_RESET,
-            PRODUTOS_VER, PRODUTOS_CRIAR, PRODUTOS_EXCLUIR,
+            PRODUTOS_VER, PRODUTOS_CRIAR, PRODUTOS_EXCLUIR, PRODUTOS_PRECO,
             ESTOQUE_VER, ESTOQUE_ENTRADA, ESTOQUE_AJUSTE, ESTOQUE_PERDAS, ESTOQUE_HISTORICO,
             VENDAS_REGISTRAR, VENDAS_DESCONTO, VENDAS_CANCELAR, VENDAS_HISTORICO
     );

@@ -6,6 +6,8 @@ public record FuncionarioResponseDTO(
         Integer id,
         String nome,
         String email,
-        List<String> permissoes
+        String celular,
+        List<String> permissoes,
+        boolean ativo
 ) {
 }

@@ -5,12 +5,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -55,6 +57,9 @@ public class SecurityConfig {
 
                 .csrf(csrf -> csrf.disable())
 
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(
+                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
@@ -89,7 +94,9 @@ public class SecurityConfig {
 
                     auth.requestMatchers(HttpMethod.GET, "/funcionarios", "/funcionarios/**").hasAuthority(USUARIOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/funcionarios").hasAuthority(USUARIOS_CRIAR);
-                    auth.requestMatchers(HttpMethod.PUT, "/funcionarios/**").hasAuthority(USUARIOS_EDITAR);
+                    auth.requestMatchers(HttpMethod.PUT, "/funcionarios/*").hasAuthority(USUARIOS_EDITAR);
+                    auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/desativar", "/funcionarios/*/reativar").hasAuthority(USUARIOS_DESATIVAR);
+                    auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/senha").hasAuthority(USUARIOS_RESET);
 
                     auth.requestMatchers(HttpMethod.GET, "/produtos", "/produtos/**").hasAuthority(PRODUTOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/produtos").hasAuthority(PRODUTOS_CRIAR);
@@ -104,10 +111,11 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.DELETE, "/unidadesBebidas/**").hasAuthority(ESTOQUE_PERDAS);
 
                     auth.requestMatchers(HttpMethod.POST, "/eventos/venda").hasAuthority(VENDAS_REGISTRAR);
-                    auth.requestMatchers(HttpMethod.GET, "/eventos").hasAuthority(VENDAS_HISTORICO);
+                    auth.requestMatchers(HttpMethod.GET, "/eventos", "/eventos/vendas-mes", "/eventos/faturamento-dia",
+                            "/eventos/ranking-funcionarios", "/eventos/grafico-dashboard", "/itens-eventos").hasAuthority(VENDAS_HISTORICO);
+                    auth.requestMatchers("/eventos/fiados", "/fiados/**").hasAuthority(VENDAS_REGISTRAR);
 
                     auth.requestMatchers(
-                            "/fiados/**",
                             "/clientes/**",
                             "/funcionarios/**",
                             "/notas-fiscais/**"
@@ -171,4 +179,4 @@ public class SecurityConfig {
 
         return source;
     }
-}
+}

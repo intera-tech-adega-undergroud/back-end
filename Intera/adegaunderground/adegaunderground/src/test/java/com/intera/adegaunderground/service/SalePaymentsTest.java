@@ -4,10 +4,16 @@ import com.intera.adegaunderground.dto.VendaDTO;
 import com.intera.adegaunderground.entity.*;
 import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,6 +33,17 @@ class SalePaymentsTest {
     private EventoPagamentoRepository payments;
     private ClienteRepository clients;
     private Cliente client;
+    private Funcionario discountGrantor;
+
+    @AfterEach
+    void clearSecurity() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private static void logIn(String email, String... authorities) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                email, null, java.util.Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
+    }
 
     @BeforeEach
     void setUp() {
@@ -50,6 +67,10 @@ class SalePaymentsTest {
 
         when(employees.findById(1)).thenReturn(Optional.of(new Funcionario()));
         when(employees.findById(2)).thenReturn(Optional.of(new Funcionario()));
+        discountGrantor = new Funcionario();
+        discountGrantor.setIdFuncionario(9);
+        when(employees.findByEmail("gerente@adega.com")).thenReturn(Optional.of(discountGrantor));
+        logIn("gerente@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_DESCONTO);
         client = new Cliente();
         client.setSaldoDevedor(BigDecimal.ZERO);
         when(clients.findById(7)).thenReturn(Optional.of(client));
@@ -129,7 +150,39 @@ class SalePaymentsTest {
         assertEquals(new BigDecimal("10.00"), event.getDescontoPercentual());
         assertEquals(new BigDecimal("90.00"), event.getTotal());
         assertEquals(DescontoTipo.PERCENTUAL, event.getDescontoTipo());
-        assertNotNull(event.getFuncionarioDesconto());
+        // O autorizador é o usuário logado, nunca o id que veio no corpo da requisição.
+        assertSame(discountGrantor, event.getFuncionarioDesconto());
+    }
+
+    @Test
+    void discountWithoutPermissionIsForbiddenAndNothingIsSaved() {
+        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.salvarVenda(sale(
+                ",\"descontoTipo\":\"VALOR\",\"descontoValor\":5,\"idFuncionarioDesconto\":2", true, "PIX")));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(events, items, payments);
+    }
+
+    @Test
+    void discountWithoutAnyLoggedUserIsForbidden() {
+        SecurityContextHolder.clearContext();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.salvarVenda(sale(
+                ",\"descontoTipo\":\"VALOR\",\"descontoValor\":5", true, "PIX")));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    void saleWithoutDiscountDoesNotNeedDiscountPermission() {
+        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+
+        Evento event = service.salvarVenda(sale("", true, "PIX"));
+
+        assertNull(event.getFuncionarioDesconto());
+        assertEquals(new BigDecimal("100.00"), event.getTotal());
     }
 
     @Test

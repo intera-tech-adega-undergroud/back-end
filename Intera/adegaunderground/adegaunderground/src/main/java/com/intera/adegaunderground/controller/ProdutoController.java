@@ -1,10 +1,12 @@
 package com.intera.adegaunderground.controller;
 
+import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EntradaEstoqueDTO;
 import com.intera.adegaunderground.dto.ProdutoRequestDTO;
 import com.intera.adegaunderground.entity.Categoria;
 import com.intera.adegaunderground.entity.CategoriaBebida;
 import com.intera.adegaunderground.entity.Funcionario;
+import com.intera.adegaunderground.entity.PermissaoCodigo;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
 import com.intera.adegaunderground.repository.CategoriaRepository;
@@ -14,8 +16,10 @@ import com.intera.adegaunderground.dto.StockProductDTO;
 import com.intera.adegaunderground.service.CursorPaginationService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -74,6 +78,9 @@ public class ProdutoController {
                     produtoExistente.setNome(produto.nome());
                     if (produtoExistente.getPreco() == null
                             || produtoExistente.getPreco().compareTo(produto.preco()) != 0) {
+                        if (!UsuarioLogado.temPermissao(PermissaoCodigo.PRODUTOS_PRECO)) {
+                            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para alterar preços");
+                        }
                         produtoExistente.setPrecoAlteradoPor(funcionarioLogadoId());
                     }
                     produtoExistente.setPreco(produto.preco());
