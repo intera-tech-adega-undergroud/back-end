@@ -1,14 +1,19 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EscopoDashboardDTO;
+import com.intera.adegaunderground.dto.PontoSerieDashboardDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
 import com.intera.adegaunderground.dto.TotalFormaPagamentoDTO;
+import com.intera.adegaunderground.entity.Caixa;
 import com.intera.adegaunderground.entity.CategoriaBebida;
 import com.intera.adegaunderground.entity.GravidadeEstoque;
+import com.intera.adegaunderground.entity.PermissaoCodigo;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.repository.CaixaRepository;
 import com.intera.adegaunderground.repository.DashboardQueryRepository;
+import com.intera.adegaunderground.repository.FuncionarioRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,9 +24,12 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -37,22 +45,27 @@ public class DashboardService {
 
     private final DashboardQueryRepository queries;
     private final CaixaRepository caixaRepository;
+    private final FuncionarioRepository funcionarioRepository;
     private final Clock clock;
 
     @Autowired
-    public DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository) {
-        this(queries, caixaRepository, Clock.systemDefaultZone());
+    public DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository,
+                            FuncionarioRepository funcionarioRepository) {
+        this(queries, caixaRepository, funcionarioRepository, Clock.systemDefaultZone());
     }
 
-    DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository, Clock clock) {
+    DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository,
+                     FuncionarioRepository funcionarioRepository, Clock clock) {
         this.queries = queries;
         this.caixaRepository = caixaRepository;
+        this.funcionarioRepository = funcionarioRepository;
         this.clock = clock;
     }
 
     /**
      * Resumo de vendas. Período: datas do calendário com as duas pontas incluídas; sem as duas datas, o dia de
      * hoje. Escopo explícito: LOJA (padrão, sem idCaixa) ou CAIXA (com idCaixa); a resposta devolve o aplicado.
+     * No escopo CAIXA vale a regra de posse do caixa: sem caixa_abrir_fechar, só os próprios caixas (403).
      */
     public ResumoVendasDashboardDTO resumoVendas(LocalDate dataInicio, LocalDate dataFim, String escopo, Integer idCaixa) {
         LocalDate hoje = LocalDate.now(clock);
@@ -87,9 +100,42 @@ public class DashboardService {
                 .map(f -> valor(f.valorAplicado()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        boolean porHora = inicio.equals(fim);
         return new ResumoVendasDashboardDTO(aplicado, inicio, fim, bruto, devolucoes, bruto.subtract(devolucoes),
-                quantidadeVendas, queries.itens(start, end, caixa), formas, fiado,
-                valor(queries.semDivisaoRegistrada(start, end, caixa)));
+                quantidadeVendas, queries.itens(start, end, caixa), queries.canceladas(start, end, caixa),
+                formas, fiado, valor(queries.semDivisaoRegistrada(start, end, caixa)),
+                porHora ? ResumoVendasDashboardDTO.HORA : ResumoVendasDashboardDTO.DIA,
+                serie(inicio, fim, porHora, queries.serieVendas(start, end, caixa, porHora),
+                        queries.serieDevolucoes(start, end, caixa, porHora)));
+    }
+
+    /** Monta todos os baldes do período (os vazios com zero), juntando vendas e devoluções pelo começo do balde. */
+    static List<PontoSerieDashboardDTO> serie(LocalDate inicio, LocalDate fim, boolean porHora,
+                                              List<Object[]> vendas, List<Object[]> devolucoes) {
+        Map<LocalDateTime, Object[]> vendasPorBalde = new HashMap<>();
+        for (Object[] r : vendas) vendasPorBalde.put(balde(inicio, r[0]), r);
+        Map<LocalDateTime, BigDecimal> devolucoesPorBalde = new HashMap<>();
+        for (Object[] r : devolucoes) devolucoesPorBalde.merge(balde(inicio, r[0]), valor(r[2]), BigDecimal::add);
+
+        List<PontoSerieDashboardDTO> pontos = new ArrayList<>();
+        LocalDateTime fimExclusivo = fim.plusDays(1).atStartOfDay();
+        for (LocalDateTime b = inicio.atStartOfDay(); b.isBefore(fimExclusivo); b = porHora ? b.plusHours(1) : b.plusDays(1)) {
+            Object[] v = vendasPorBalde.get(b);
+            long quantidade = v == null ? 0 : ((Number) v[1]).longValue();
+            BigDecimal bruto = v == null ? BigDecimal.ZERO : valor(v[2]);
+            BigDecimal devolvido = devolucoesPorBalde.getOrDefault(b, BigDecimal.ZERO);
+            pontos.add(new PontoSerieDashboardDTO(b, quantidade, bruto, devolvido, bruto.subtract(devolvido)));
+        }
+        return pontos;
+    }
+
+    /** Hora (Integer, no dia de início: o período por hora é sempre um dia só) ou dia (LocalDate/java.sql.Date). */
+    private static LocalDateTime balde(LocalDate inicio, Object chave) {
+        if (chave instanceof Number hora) return inicio.atTime(hora.intValue(), 0);
+        if (chave instanceof LocalDate dia) return dia.atStartOfDay();
+        if (chave instanceof java.sql.Date dia) return dia.toLocalDate().atStartOfDay();
+        if (chave instanceof LocalDateTime instante) return instante.toLocalDate().atStartOfDay();
+        throw new IllegalStateException("Balde de série inesperado: " + chave);
     }
 
     /**
@@ -129,12 +175,26 @@ public class DashboardService {
                 if (idCaixa == null || idCaixa < 1) {
                     throw new IllegalArgumentException("O escopo CAIXA exige idCaixa maior que zero.");
                 }
-                if (!caixaRepository.existsById(idCaixa)) {
-                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Caixa não encontrado");
-                }
+                Caixa encontrado = caixaRepository.findById(idCaixa)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Caixa não encontrado"));
+                verificarPosse(encontrado);
                 return new EscopoDashboardDTO(EscopoDashboardDTO.CAIXA, idCaixa);
             }
             default -> throw new IllegalArgumentException("Escopo deve ser LOJA ou CAIXA.");
+        }
+    }
+
+    /** Mesma regra do relatório de caixa: caixa_abrir_fechar vê qualquer caixa; os demais, só os próprios. */
+    private void verificarPosse(Caixa caixa) {
+        if (UsuarioLogado.temPermissao(PermissaoCodigo.CAIXA_ABRIR_FECHAR)) {
+            return;
+        }
+        Integer idLogado = UsuarioLogado.email()
+                .flatMap(funcionarioRepository::findByEmail)
+                .map(f -> f.getIdFuncionario())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+        if (caixa.getResponsavel() == null || !idLogado.equals(caixa.getResponsavel().getIdFuncionario())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você só pode ver o dashboard do seu próprio caixa.");
         }
     }
 

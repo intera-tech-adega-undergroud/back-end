@@ -1,17 +1,26 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.dto.PontoSerieDashboardDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
 import com.intera.adegaunderground.dto.TotalFormaPagamentoDTO;
+import com.intera.adegaunderground.entity.Caixa;
 import com.intera.adegaunderground.entity.Categoria;
 import com.intera.adegaunderground.entity.CategoriaBebida;
+import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.GravidadeEstoque;
+import com.intera.adegaunderground.entity.PermissaoCodigo;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.repository.CaixaRepository;
 import com.intera.adegaunderground.repository.DashboardQueryRepository;
+import com.intera.adegaunderground.repository.FuncionarioRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -20,16 +29,20 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /** Dashboard (item 12) com as consultas simuladas; a JPQL é compilada em DashboardQueryTest. */
 class DashboardServiceTest {
     private DashboardQueryRepository queries;
     private CaixaRepository registers;
+    private FuncionarioRepository employees;
     private DashboardService service;
 
     private static final LocalDateTime DAY_START = LocalDateTime.of(2026, 12, 4, 0, 0);
@@ -39,12 +52,39 @@ class DashboardServiceTest {
     void setUp() {
         queries = mock(DashboardQueryRepository.class);
         registers = mock(CaixaRepository.class);
+        employees = mock(FuncionarioRepository.class);
         Clock today = Clock.fixed(Instant.parse("2026-12-04T15:00:00Z"), ZoneId.of("America/Sao_Paulo"));
-        service = new DashboardService(queries, registers, today);
+        service = new DashboardService(queries, registers, employees, today);
+        loginWith("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
         when(queries.vendas(any(), any(), any())).thenReturn(new Object[]{0L, BigDecimal.ZERO});
         when(queries.devolucoes(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         when(queries.semDivisaoRegistrada(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         when(queries.formasPagamento(any(), any(), any())).thenReturn(List.of());
+    }
+
+    @AfterEach
+    void logout() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private static void loginWith(String email, String... permissions) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(email, null,
+                Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList()));
+    }
+
+    private Funcionario employee(int id, String email) {
+        Funcionario f = new Funcionario();
+        f.setIdFuncionario(id);
+        f.setEmail(email);
+        when(employees.findByEmail(email)).thenReturn(Optional.of(f));
+        return f;
+    }
+
+    private void register(int id, Funcionario owner) {
+        Caixa c = new Caixa();
+        c.setIdCaixa(id);
+        c.setResponsavel(owner);
+        when(registers.findById(id)).thenReturn(Optional.of(c));
     }
 
     private static TotalFormaPagamentoDTO form(String code, boolean cash, boolean credit, long count, String applied) {
@@ -65,7 +105,7 @@ class DashboardServiceTest {
 
     @Test
     void periodIncludesBothDaysAndCashRegisterScopeIsAppliedToEveryQuery() {
-        when(registers.existsById(5)).thenReturn(true);
+        register(5, employee(9, "joao@adega.com"));
 
         ResumoVendasDashboardDTO r = service.resumoVendas(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), "caixa", 5);
 
@@ -76,6 +116,9 @@ class DashboardServiceTest {
         verify(queries).devolucoes(start, end, 5);
         verify(queries).formasPagamento(start, end, 5);
         verify(queries).semDivisaoRegistrada(start, end, 5);
+        verify(queries).canceladas(start, end, 5);
+        verify(queries).serieVendas(start, end, 5, false);
+        verify(queries).serieDevolucoes(start, end, 5, false);
         assertEquals("CAIXA", r.escopo().tipo());
         assertEquals(5, r.escopo().idCaixa());
     }
@@ -138,10 +181,98 @@ class DashboardServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.resumoVendas(d, null, null, null));
         assertThrows(IllegalArgumentException.class, () -> service.resumoVendas(d, d.minusDays(1), null, null));
         assertThrows(IllegalArgumentException.class, () -> service.resumoVendas(d, LocalDate.MAX, null, null));
+        when(registers.findById(404)).thenReturn(Optional.empty());
         ResponseStatusException notFound = assertThrows(ResponseStatusException.class,
                 () -> service.resumoVendas(null, null, "CAIXA", 404));
         assertEquals(HttpStatus.NOT_FOUND, notFound.getStatusCode());
         verify(queries, never()).vendas(any(), any(), any());
+    }
+
+    // ---- posse do caixa no escopo CAIXA ----
+
+    @Test
+    void withoutOpenCloseRegisterPermissionOnlyOwnRegisterIsVisible() {
+        loginWith("joao@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        Funcionario joao = employee(9, "joao@adega.com");
+        register(5, joao);
+        register(6, employee(3, "maria@adega.com"));
+
+        assertEquals(5, service.resumoVendas(null, null, "CAIXA", 5).escopo().idCaixa());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.resumoVendas(null, null, "CAIXA", 6));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+        verify(queries, never()).vendas(any(), any(), eq(6));
+    }
+
+    @Test
+    void openCloseRegisterPermissionSeesAnyRegister() {
+        register(6, employee(3, "maria@adega.com"));
+
+        assertEquals("CAIXA", service.resumoVendas(null, null, "CAIXA", 6).escopo().tipo());
+        verify(employees, never()).findByEmail(any());
+    }
+
+    @Test
+    void storeScopeIsNotRestrictedByRegisterOwnership() {
+        loginWith("joao@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+
+        assertEquals("LOJA", service.resumoVendas(null, null, null, null).escopo().tipo());
+    }
+
+    // ---- canceladas e série ----
+
+    @Test
+    void cancelledSalesAreCountedSeparately() {
+        when(queries.vendas(any(), any(), any())).thenReturn(new Object[]{4L, new BigDecimal("100.00")});
+        when(queries.canceladas(DAY_START, NEXT_DAY, null)).thenReturn(2L);
+
+        ResumoVendasDashboardDTO r = service.resumoVendas(null, null, null, null);
+
+        assertEquals(2, r.quantidadeCanceladas());
+        assertEquals(4, r.quantidadeVendas());
+    }
+
+    @Test
+    void singleDayGivesAnHourlySeriesWith24Buckets() {
+        when(queries.serieVendas(DAY_START, NEXT_DAY, null, true)).thenReturn(List.<Object[]>of(
+                new Object[]{14, 3L, new BigDecimal("90.00")}, new Object[]{21, 1L, new BigDecimal("15.00")}));
+        when(queries.serieDevolucoes(DAY_START, NEXT_DAY, null, true)).thenReturn(List.<Object[]>of(
+                new Object[]{14, 1L, new BigDecimal("10.00")}, new Object[]{22, 1L, new BigDecimal("5.00")}));
+
+        ResumoVendasDashboardDTO r = service.resumoVendas(LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 4), null, null);
+
+        assertEquals("HORA", r.granularidadeSerie());
+        assertEquals(24, r.serie().size());
+        assertEquals(LocalDateTime.of(2026, 12, 4, 0, 0), r.serie().get(0).inicio());
+        PontoSerieDashboardDTO h14 = r.serie().get(14);
+        assertEquals(LocalDateTime.of(2026, 12, 4, 14, 0), h14.inicio());
+        assertEquals(3, h14.quantidadeVendas());
+        assertEquals(new BigDecimal("80.00"), h14.faturamentoLiquido());
+        // Devolução numa hora sem venda: líquido negativo naquela hora.
+        assertEquals(new BigDecimal("-5.00"), r.serie().get(22).faturamentoLiquido());
+        assertEquals(BigDecimal.ZERO, r.serie().get(3).faturamentoBruto());
+        verify(queries, never()).serieVendas(any(), any(), any(), eq(false));
+    }
+
+    @Test
+    void severalDaysGiveADailySeriesWithEveryDayIncludingEmptyOnes() {
+        LocalDate d1 = LocalDate.of(2026, 11, 30);
+        LocalDate d3 = LocalDate.of(2026, 12, 2);
+        when(queries.serieVendas(any(), any(), any(), eq(false))).thenReturn(List.<Object[]>of(
+                new Object[]{d1, 2L, new BigDecimal("40.00")},
+                new Object[]{java.sql.Date.valueOf(d3), 1L, new BigDecimal("12.50")}));
+        when(queries.serieDevolucoes(any(), any(), any(), eq(false))).thenReturn(List.<Object[]>of(
+                new Object[]{d3, 1L, new BigDecimal("2.50")}));
+
+        ResumoVendasDashboardDTO r = service.resumoVendas(d1, d3, null, null);
+
+        assertEquals("DIA", r.granularidadeSerie());
+        assertEquals(List.of(d1.atStartOfDay(), d1.plusDays(1).atStartOfDay(), d3.atStartOfDay()),
+                r.serie().stream().map(PontoSerieDashboardDTO::inicio).toList());
+        assertEquals(List.of(2L, 0L, 1L), r.serie().stream().map(PontoSerieDashboardDTO::quantidadeVendas).toList());
+        assertEquals(new BigDecimal("10.00"), r.serie().get(2).faturamentoLiquido());
+        verify(queries).serieVendas(d1.atStartOfDay(), d3.plusDays(1).atStartOfDay(), null, false);
     }
 
     private static Produto product(int id, String name, CategoriaBebida category, int stock, int minimum) {

@@ -20,12 +20,41 @@ import java.util.List;
 @Repository
 public class DashboardQueryRepository {
 
-    private static final String VENDAS_VALIDAS = """
+    private static final String VENDAS_NO_PERIODO = """
             e.tipo = com.intera.adegaunderground.entity.TipoEvento.VENDA
-              AND e.status = com.intera.adegaunderground.entity.StatusVenda.CONCLUIDA
               AND e.dataHoraEvento >= :start AND e.dataHoraEvento < :end
               AND (:idCaixa IS NULL OR e.idCaixa = :idCaixa)
             """;
+
+    private static final String VENDAS_VALIDAS = VENDAS_NO_PERIODO
+            + " AND e.status = com.intera.adegaunderground.entity.StatusVenda.CONCLUIDA ";
+
+    /** Vendas canceladas, pela data DA VENDA (o mesmo período e escopo do faturamento). */
+    public static final String CANCELLED_JPQL = "SELECT COUNT(e) FROM Evento e WHERE " + VENDAS_NO_PERIODO
+            + " AND e.status = com.intera.adegaunderground.entity.StatusVenda.CANCELADA";
+
+    // Série: balde por hora (período de um dia) ou por dia. [balde, quantidade, valor].
+    private static final String HORA_VENDA = "extract(hour from e.dataHoraEvento)";
+    private static final String DIA_VENDA = "extract(date from e.dataHoraEvento)";
+    private static final String HORA_DEVOLUCAO = "extract(hour from d.criadoEm)";
+    private static final String DIA_DEVOLUCAO = "extract(date from d.criadoEm)";
+
+    public static final String SALES_BY_HOUR_JPQL = salesSeries(HORA_VENDA);
+    public static final String SALES_BY_DAY_JPQL = salesSeries(DIA_VENDA);
+    public static final String RETURNS_BY_HOUR_JPQL = returnsSeries(HORA_DEVOLUCAO);
+    public static final String RETURNS_BY_DAY_JPQL = returnsSeries(DIA_DEVOLUCAO);
+
+    private static String salesSeries(String bucket) {
+        return "SELECT " + bucket + ", COUNT(e), COALESCE(SUM(e.total), 0) FROM Evento e WHERE " + VENDAS_VALIDAS
+                + " GROUP BY " + bucket + " ORDER BY " + bucket;
+    }
+
+    private static String returnsSeries(String bucket) {
+        return "SELECT " + bucket + ", COUNT(d), COALESCE(SUM(d.valorTotal), 0) FROM Devolucao d"
+                + " WHERE d.criadoEm >= :start AND d.criadoEm < :end"
+                + " AND (:idCaixa IS NULL OR d.caixa.idCaixa = :idCaixa)"
+                + " GROUP BY " + bucket + " ORDER BY " + bucket;
+    }
 
     public static final String SALES_JPQL = "SELECT COUNT(e), COALESCE(SUM(e.total), 0) FROM Evento e WHERE "
             + VENDAS_VALIDAS;
@@ -94,6 +123,26 @@ public class DashboardQueryRepository {
         return entityManager.createQuery(RETURNS_JPQL, BigDecimal.class)
                 .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
                 .getSingleResult();
+    }
+
+    public long canceladas(LocalDateTime start, LocalDateTime end, Integer idCaixa) {
+        return entityManager.createQuery(CANCELLED_JPQL, Long.class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getSingleResult();
+    }
+
+    /** Vendas válidas por balde: [hora (Integer) ou dia (LocalDate), quantidade, valor]. */
+    public List<Object[]> serieVendas(LocalDateTime start, LocalDateTime end, Integer idCaixa, boolean porHora) {
+        return entityManager.createQuery(porHora ? SALES_BY_HOUR_JPQL : SALES_BY_DAY_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getResultList();
+    }
+
+    /** Devoluções parciais por balde, pela data da devolução: [hora ou dia, quantidade, valor]. */
+    public List<Object[]> serieDevolucoes(LocalDateTime start, LocalDateTime end, Integer idCaixa, boolean porHora) {
+        return entityManager.createQuery(porHora ? RETURNS_BY_HOUR_JPQL : RETURNS_BY_DAY_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getResultList();
     }
 
     public List<Produto> precisamReposicao(Collection<CategoriaBebida> categorias) {
