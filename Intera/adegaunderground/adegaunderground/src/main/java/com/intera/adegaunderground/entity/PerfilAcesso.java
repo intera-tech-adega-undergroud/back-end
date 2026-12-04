@@ -10,7 +10,8 @@ import static com.intera.adegaunderground.entity.PermissaoCodigo.*;
  */
 public enum PerfilAcesso {
 
-    VENDEDOR("Vendedor", List.of(PRODUTOS_VER, ESTOQUE_VER, VENDAS_REGISTRAR, VENDAS_HISTORICO)),
+    VENDEDOR("Vendedor", List.of(PRODUTOS_VER, ESTOQUE_VER, VENDAS_REGISTRAR, VENDAS_HISTORICO,
+            VENDAS_ATRIBUIR)),
     ADMINISTRADOR("Administrador", PermissaoCodigo.TODAS);
 
     private final String nome;

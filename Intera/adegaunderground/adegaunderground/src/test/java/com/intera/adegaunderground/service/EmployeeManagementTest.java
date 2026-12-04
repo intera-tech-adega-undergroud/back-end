@@ -80,10 +80,12 @@ class EmployeeManagementTest {
     @Test
     void sellerProfileIsOnlyTheOperationalPermissions() {
         assertEquals(Set.of(PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.ESTOQUE_VER,
-                        PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_HISTORICO),
+                        PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_HISTORICO,
+                        PermissaoCodigo.VENDAS_ATRIBUIR),
                 new HashSet<>(PerfilAcesso.VENDEDOR.getPermissoes()));
         assertFalse(PerfilAcesso.VENDEDOR.getPermissoes().contains(PermissaoCodigo.VENDAS_DESCONTO));
         assertFalse(PerfilAcesso.VENDEDOR.getPermissoes().contains(PermissaoCodigo.PRODUTOS_PRECO));
+        assertFalse(PerfilAcesso.VENDEDOR.getPermissoes().contains(PermissaoCodigo.CAIXA_ABRIR_FECHAR));
         assertEquals(PermissaoCodigo.TODAS, PerfilAcesso.ADMINISTRADOR.getPermissoes());
         assertTrue(PermissaoCodigo.TODAS.contains(PermissaoCodigo.PRODUTOS_PRECO));
     }

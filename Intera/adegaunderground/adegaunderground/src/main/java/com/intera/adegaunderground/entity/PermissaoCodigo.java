@@ -25,12 +25,17 @@ public final class PermissaoCodigo {
     public static final String VENDAS_DESCONTO = "vendas_desconto";
     public static final String VENDAS_CANCELAR = "vendas_cancelar";
     public static final String VENDAS_HISTORICO = "vendas_historico";
+    public static final String VENDAS_ATRIBUIR = "vendas_atribuir";
+
+    public static final String CAIXA_ABRIR_FECHAR = "caixa_abrir_fechar";
+    public static final String CAIXA_MOVIMENTAR = "caixa_movimentar";
 
     public static final List<String> TODAS = List.of(
             USUARIOS_VER, USUARIOS_CRIAR, USUARIOS_EDITAR, USUARIOS_DESATIVAR, USUARIOS_RESET,
             PRODUTOS_VER, PRODUTOS_CRIAR, PRODUTOS_EXCLUIR, PRODUTOS_PRECO,
             ESTOQUE_VER, ESTOQUE_ENTRADA, ESTOQUE_AJUSTE, ESTOQUE_PERDAS, ESTOQUE_HISTORICO,
-            VENDAS_REGISTRAR, VENDAS_DESCONTO, VENDAS_CANCELAR, VENDAS_HISTORICO
+            VENDAS_REGISTRAR, VENDAS_DESCONTO, VENDAS_CANCELAR, VENDAS_HISTORICO, VENDAS_ATRIBUIR,
+            CAIXA_ABRIR_FECHAR, CAIXA_MOVIMENTAR
     );
 
     private PermissaoCodigo() {

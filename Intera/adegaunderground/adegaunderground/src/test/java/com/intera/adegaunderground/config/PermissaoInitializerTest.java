@@ -99,4 +99,54 @@ class PermissaoInitializerTest {
         assertTrue(registrar.getPermissoes().stream().anyMatch(p -> PermissaoCodigo.PRODUTOS_PRECO.equals(p.getPermissao())));
         assertTrue(withoutPermissions.getPermissoes().isEmpty());
     }
+
+    private static boolean has(Funcionario f, String code) {
+        return f.getPermissoes().stream().anyMatch(p -> code.equals(p.getPermissao()));
+    }
+
+    @Test
+    void cashMovementCodeIsGrantedOnceToWhoAlreadyOpensAndClosesTheRegister() {
+        PermissaoCodigo.TODAS.stream()
+                .filter(code -> !PermissaoCodigo.CAIXA_MOVIMENTAR.equals(code))
+                .forEach(code -> stored.add(permission(code)));
+        Funcionario cashier = new Funcionario();
+        cashier.setPermissoes(new HashSet<>(java.util.Set.of(permission(PermissaoCodigo.CAIXA_ABRIR_FECHAR))));
+        Funcionario seller = new Funcionario();
+        seller.setPermissoes(new HashSet<>(java.util.Set.of(permission(PermissaoCodigo.VENDAS_REGISTRAR))));
+        when(employees.findAll()).thenReturn(List.of(cashier, seller, withoutPermissions));
+
+        initializer.run(new DefaultApplicationArguments());
+
+        assertTrue(has(cashier, PermissaoCodigo.CAIXA_MOVIMENTAR));
+        assertFalse(has(seller, PermissaoCodigo.CAIXA_MOVIMENTAR));
+        assertTrue(withoutPermissions.getPermissoes().isEmpty());
+    }
+
+    @Test
+    void whenBothCashCodesAreNewTheMovementCodeFollowsTheInheritedOpenCloseCode() {
+        PermissaoCodigo.TODAS.stream()
+                .filter(code -> !PermissaoCodigo.CAIXA_MOVIMENTAR.equals(code)
+                        && !PermissaoCodigo.CAIXA_ABRIR_FECHAR.equals(code))
+                .forEach(code -> stored.add(permission(code)));
+        Funcionario manager = new Funcionario();
+        manager.setPermissoes(new HashSet<>(java.util.Set.of(permission(PermissaoCodigo.USUARIOS_EDITAR))));
+        when(employees.findAll()).thenReturn(List.of(manager, withoutPermissions));
+
+        initializer.run(new DefaultApplicationArguments());
+
+        assertTrue(has(manager, PermissaoCodigo.CAIXA_ABRIR_FECHAR));
+        assertTrue(has(manager, PermissaoCodigo.CAIXA_MOVIMENTAR));
+    }
+
+    @Test
+    void cashMovementIsNotRegrantedOnLaterBoots() {
+        PermissaoCodigo.TODAS.forEach(code -> stored.add(permission(code)));
+        Funcionario cashier = new Funcionario();
+        cashier.setPermissoes(new HashSet<>(java.util.Set.of(permission(PermissaoCodigo.CAIXA_ABRIR_FECHAR))));
+        when(employees.findAll()).thenReturn(List.of(cashier));
+
+        initializer.run(new DefaultApplicationArguments());
+
+        assertFalse(has(cashier, PermissaoCodigo.CAIXA_MOVIMENTAR));
+    }
 }

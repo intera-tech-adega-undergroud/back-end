@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -154,9 +155,35 @@ public class Evento {
     @Column(name = "motivo_cancelamento")
     private String motivoCancelamento;
 
+    @JsonIgnore
+    @ManyToOne
+    @JoinColumn(name = "id_funcionario_cancelamento")
+    private Funcionario funcionarioCancelamento;
+
     @Column(name = "valores_estimados", nullable = false)
     @Schema(description = "true quando os valores foram reconstruídos de uma venda antiga")
     private Boolean valoresEstimados = false;
+
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_caixa")
+    private Caixa caixa;
+
+    // Leitura do id sem carregar o caixa (mesma coluna da associação acima, somente leitura).
+    @JsonProperty("idCaixa")
+    @Column(name = "id_caixa", insertable = false, updatable = false)
+    private Integer idCaixa;
+
+    public Funcionario getFuncionarioCancelamento() { return funcionarioCancelamento; }
+    public void setFuncionarioCancelamento(Funcionario funcionarioCancelamento) {
+        this.funcionarioCancelamento = funcionarioCancelamento;
+    }
+    public Caixa getCaixa() { return caixa; }
+    public void setCaixa(Caixa caixa) {
+        this.caixa = caixa;
+        this.idCaixa = caixa == null ? null : caixa.getIdCaixa();
+    }
+    public Integer getIdCaixa() { return idCaixa; }
 
     public Funcionario getExecutor() { return executor; }
     public void setExecutor(Funcionario executor) { this.executor = executor; }

@@ -1,14 +1,24 @@
 package com.intera.adegaunderground.repository;
 
 import com.intera.adegaunderground.entity.Evento;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 public interface EventoRepository extends JpaRepository<Evento, Long> {
+
+    // Cancelamento: trava exclusiva da venda. Duas devoluções da mesma venda são serializadas e a
+    // segunda encontra o status CANCELADA.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from Evento e where e.idEvento = :id")
+    Optional<Evento> findParaCancelar(@Param("id") Integer id);
+
 
     // Receita = total gravado na venda (já com desconto). Não depende do preço atual do produto
     // e ignora vendas canceladas.

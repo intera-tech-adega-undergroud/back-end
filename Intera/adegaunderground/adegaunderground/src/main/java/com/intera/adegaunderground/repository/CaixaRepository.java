@@ -1,0 +1,48 @@
+package com.intera.adegaunderground.repository;
+
+import com.intera.adegaunderground.entity.Caixa;
+import com.intera.adegaunderground.entity.StatusCaixa;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
+
+    // Venda: trava compartilhada. Várias vendas entram no mesmo caixa ao mesmo tempo,
+    // mas o fechamento (trava exclusiva) espera as vendas em andamento terminarem.
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select c from Caixa c where c.idCaixa = :id")
+    Optional<Caixa> findParaVenda(@Param("id") Integer id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Caixa c where c.idCaixa = :id")
+    Optional<Caixa> findParaFechar(@Param("id") Integer id);
+
+    // Sangria e entrada adicional: trava exclusiva, como o fechamento. Espera as vendas em andamento
+    // (para o saldo em dinheiro estar completo) e serializa duas sangrias simultâneas.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Caixa c where c.idCaixa = :id")
+    Optional<Caixa> findParaMovimentar(@Param("id") Integer id);
+
+    @Query("select c from Caixa c join fetch c.responsavel where c.status = :status order by c.abertoEm")
+    List<Caixa> findPorStatus(@Param("status") StatusCaixa status);
+
+    boolean existsByResponsavelIdFuncionarioAndStatus(Integer idFuncionario, StatusCaixa status);
+
+    // Fórmula única do esperado, definida na view do banco (migration 006).
+    @Query(value = "select valor_esperado_calculado from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
+    BigDecimal calcularValorEsperado(@Param("id") Integer id);
+
+    @Query(value = "select recebimentos_dinheiro as recebimentosDinheiro,"
+            + " recebimentos_eletronicos as recebimentosEletronicos,"
+            + " entradas_adicionais as entradasAdicionais, sangrias as sangrias,"
+            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado"
+            + " from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
+    Optional<ResumoCaixa> resumo(@Param("id") Integer id);
+}

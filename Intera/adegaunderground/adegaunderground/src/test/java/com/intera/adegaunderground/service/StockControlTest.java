@@ -6,9 +6,13 @@ import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.*;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,6 +31,11 @@ class StockControlTest {
     private UnidadeBebidaRepository bottles;
     private EntityManager em;
     private MovimentacaoEstoqueService ledger;
+
+    @AfterEach
+    void clearSecurity() {
+        SecurityContextHolder.clearContext();
+    }
 
     @BeforeEach
     void setUp() {
@@ -50,6 +59,17 @@ class StockControlTest {
         Funcionario employee = new Funcionario();
         employee.setIdFuncionario(1);
         when(employees.findById(1)).thenReturn(Optional.of(employee));
+        // Operador logado (vem do token) e caixa aberto: toda venda exige os dois.
+        CaixaService cashRegisters = mock(CaixaService.class);
+        ReflectionTestUtils.setField(service, "caixaService", cashRegisters);
+        Caixa openRegister = new Caixa();
+        openRegister.setIdCaixa(5);
+        when(cashRegisters.exigirCaixaAberto(5)).thenReturn(openRegister);
+        Funcionario operator = new Funcionario();
+        operator.setIdFuncionario(1);
+        when(employees.findByEmail("operador@adega.com")).thenReturn(Optional.of(operator));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "operador@adega.com", null, java.util.List.of(new SimpleGrantedAuthority(PermissaoCodigo.VENDAS_REGISTRAR))));
         when(events.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(77);
@@ -64,7 +84,7 @@ class StockControlTest {
 
     private VendaDTO sale(String items) {
         return JsonMapper.builder().build().readValue("""
-                {"idFuncionario":1,"formaPagamento":"PIX","pago":true,"itens":%s}
+                {"idCaixa":5,"formaPagamento":"PIX","pago":true,"itens":%s}
                 """.formatted(items), VendaDTO.class);
     }
 

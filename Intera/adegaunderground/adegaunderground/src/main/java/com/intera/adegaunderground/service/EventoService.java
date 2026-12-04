@@ -67,6 +67,9 @@ public class EventoService {
     @Autowired
     private EventoPagamentoRepository eventoPagamentoRepository;
 
+    @Autowired
+    private CaixaService caixaService;
+
     private final EstoqueNotifier estoqueNotifier;
 
     public EventoService(EstoqueNotifier estoqueNotifier) {
@@ -267,8 +270,10 @@ public class EventoService {
     public Evento salvarVenda(VendaDTO dto) {
         Map<Integer, Integer> quantities = aggregateItems(dto);
 
-        Funcionario funcionario = funcionarioRepository.findById(dto.idFuncionario())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
+        // Quem opera vem do token (nunca do corpo); o responsável pode ser outro, só com permissão.
+        Funcionario executor = usuarioLogado();
+        Funcionario funcionario = resolverResponsavel(dto, executor);
+        Caixa caixa = caixaService.exigirCaixaAberto(dto.idCaixa());
 
         Cliente cliente = null;
         if (dto.idCliente() != null) {
@@ -320,7 +325,8 @@ public class EventoService {
         evento.setPago(pago);
         evento.setDataHoraEvento(LocalDateTime.now());
         evento.setFuncionario(funcionario);
-        evento.setExecutor(funcionario);
+        evento.setExecutor(executor);
+        evento.setCaixa(caixa);
         evento.setSubtotal(subtotal);
         evento.setDescontoTipo(desconto.tipo());
         evento.setDescontoPercentual(desconto.percentual());
@@ -343,7 +349,7 @@ public class EventoService {
 
         Evento eventoSalvo = eventoRepository.save(evento);
 
-        ContextoVenda ctx = new ContextoVenda(eventoSalvo.getIdEvento(), funcionario.getIdFuncionario());
+        ContextoVenda ctx = new ContextoVenda(eventoSalvo.getIdEvento(), executor.getIdFuncionario());
 
         for (ParcelaPagamento parcela : parcelas) {
             EventoPagamento pagamento = new EventoPagamento();
@@ -421,10 +427,31 @@ public class EventoService {
         if (!UsuarioLogado.temPermissao(PermissaoCodigo.VENDAS_DESCONTO)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para conceder desconto");
         }
+        return usuarioLogado();
+    }
+
+    private Funcionario usuarioLogado() {
         String email = UsuarioLogado.email()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
         return funcionarioRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+    }
+
+    private Funcionario resolverResponsavel(VendaDTO dto, Funcionario executor) {
+        Integer id = dto.idFuncionario();
+        if (id == null || id.equals(executor.getIdFuncionario())) {
+            return executor;
+        }
+        if (!UsuarioLogado.temPermissao(PermissaoCodigo.VENDAS_ATRIBUIR)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Você não tem permissão para registrar a venda em nome de outro funcionário");
+        }
+        Funcionario responsavel = funcionarioRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
+        if (Boolean.FALSE.equals(responsavel.getAtivo())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "O responsável escolhido está desativado");
+        }
+        return responsavel;
     }
 
     private record Desconto(DescontoTipo tipo, BigDecimal percentual, BigDecimal valor) {
@@ -540,10 +567,10 @@ public class EventoService {
     }
 
     private Map<Integer, Integer> aggregateItems(VendaDTO dto) {
-        if (dto.idFuncionario() == null || dto.pago() == null
+        if (dto.pago() == null
                 || dto.formaPagamento() == null || dto.formaPagamento().isBlank()
                 || dto.itens() == null || dto.itens().isEmpty()) {
-            throw new IllegalArgumentException("Informe funcionário, pagamento e pelo menos um item de venda.");
+            throw new IllegalArgumentException("Informe pagamento e pelo menos um item de venda.");
         }
         if (!dto.pago() && dto.idCliente() == null) {
             throw new IllegalArgumentException("Venda fiado precisa de um cliente.");

@@ -9,6 +9,8 @@ import com.intera.adegaunderground.entity.PerfilAcesso;
 import com.intera.adegaunderground.dto.FuncionarioResponseDTO;
 import com.intera.adegaunderground.dto.LoginResponseDTO;
 import com.intera.adegaunderground.entity.Funcionario;
+import com.intera.adegaunderground.dto.ResponsavelDTO;
+import com.intera.adegaunderground.service.CaixaService;
 import com.intera.adegaunderground.service.FuncionarioService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -35,6 +37,9 @@ public class FuncionarioController {
     @Autowired
     private TokenService tokenService;
 
+    @Autowired
+    private CaixaService caixaService;
+
     @Operation(summary = "Cadastrar um novo funcionário com suas permissões")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Funcionário cadastrado com sucesso"),
@@ -50,6 +55,12 @@ public class FuncionarioController {
         Funcionario criado = funcionarioService.cadastrar(dto, authentication.getName());
 
         return ResponseEntity.status(201).body(paraResposta(criado));
+    }
+
+    @Operation(summary = "Listar os funcionários que podem ser responsáveis por uma venda (ativos, com vendas_registrar)")
+    @GetMapping("/responsaveis")
+    public ResponseEntity<List<ResponsavelDTO>> listarResponsaveis() {
+        return ResponseEntity.ok(caixaService.listarResponsaveis());
     }
 
     @Operation(summary = "Listar funcionários (ativos e desativados) com suas permissões")

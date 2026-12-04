@@ -1,7 +1,9 @@
 package com.intera.adegaunderground.repository;
 
 import com.intera.adegaunderground.entity.Funcionario;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,6 +26,16 @@ public interface FuncionarioRepository extends JpaRepository<Funcionario, Intege
     @Query("select count(distinct f) from Funcionario f join f.permissoes p " +
             "where f.ativo = true and p.permissao = :codigo")
     long contarAtivosComPermissao(@Param("codigo") String codigo);
+
+    // Funcionários ativos que têm a permissão (ex.: quem pode ser responsável por uma venda).
+    @Query("select distinct f from Funcionario f join f.permissoes p " +
+            "where f.ativo = true and p.permissao = :codigo order by f.nomeUsuario")
+    List<Funcionario> findAtivosComPermissao(@Param("codigo") String codigo);
+
+    // Trava a linha do funcionário até o fim da transação (serializa operações do mesmo usuário).
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select f from Funcionario f where f.idFuncionario = :id")
+    Optional<Funcionario> findParaTravar(@Param("id") Integer id);
 
     boolean existsByEmail(String email);
 

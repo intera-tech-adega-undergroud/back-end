@@ -57,8 +57,16 @@ public class SecurityConfig {
 
                 .csrf(csrf -> csrf.disable())
 
-                .exceptionHandling(ex -> ex.authenticationEntryPoint(
-                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .exceptionHandling(ex -> ex
+                        // Sem login ou token inválido: 401 (o front volta para a tela de login).
+                        .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
+                        // Logado, mas sem permissão: 403. Usa setStatus (e não sendError) para não passar
+                        // pelo /error, onde a resposta virava 401 por não haver autenticação na nova passagem.
+                        .accessDeniedHandler((request, response, negado) -> {
+                            response.setStatus(HttpStatus.FORBIDDEN.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"message\":\"Acesso negado\"}");
+                        }))
 
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
@@ -92,6 +100,7 @@ public class SecurityConfig {
                         ).authenticated();
                     }
 
+                    auth.requestMatchers(HttpMethod.GET, "/funcionarios/responsaveis").hasAuthority(VENDAS_REGISTRAR);
                     auth.requestMatchers(HttpMethod.GET, "/funcionarios", "/funcionarios/**").hasAuthority(USUARIOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/funcionarios").hasAuthority(USUARIOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/funcionarios/*").hasAuthority(USUARIOS_EDITAR);
@@ -110,7 +119,15 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.PUT, "/unidadesBebidas/**").hasAuthority(ESTOQUE_AJUSTE);
                     auth.requestMatchers(HttpMethod.DELETE, "/unidadesBebidas/**").hasAuthority(ESTOQUE_PERDAS);
 
+                    auth.requestMatchers(HttpMethod.GET, "/caixas/abertos").hasAnyAuthority(VENDAS_REGISTRAR, CAIXA_ABRIR_FECHAR);
+                    auth.requestMatchers(HttpMethod.POST, "/caixas").hasAuthority(CAIXA_ABRIR_FECHAR);
+                    auth.requestMatchers(HttpMethod.PATCH, "/caixas/*/fechar").hasAuthority(CAIXA_ABRIR_FECHAR);
+                    auth.requestMatchers(HttpMethod.GET, "/caixas/{id:\\d+}").hasAuthority(CAIXA_ABRIR_FECHAR);
+                    auth.requestMatchers(HttpMethod.POST, "/caixas/*/sangrias", "/caixas/*/entradas").hasAuthority(CAIXA_MOVIMENTAR);
+
                     auth.requestMatchers(HttpMethod.POST, "/eventos/venda").hasAuthority(VENDAS_REGISTRAR);
+                    auth.requestMatchers(HttpMethod.GET, "/eventos/{id:\\d+}").hasAuthority(VENDAS_HISTORICO);
+                    auth.requestMatchers(HttpMethod.POST, "/eventos/{id:\\d+}/cancelamento").hasAuthority(VENDAS_CANCELAR);
                     auth.requestMatchers(HttpMethod.GET, "/eventos", "/eventos/vendas-mes", "/eventos/faturamento-dia",
                             "/eventos/ranking-funcionarios", "/eventos/grafico-dashboard", "/itens-eventos").hasAuthority(VENDAS_HISTORICO);
                     auth.requestMatchers("/eventos/fiados", "/fiados/**").hasAuthority(VENDAS_REGISTRAR);

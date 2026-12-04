@@ -1,11 +1,15 @@
 package com.intera.adegaunderground.controller;
 
+import com.intera.adegaunderground.dto.CancelarVendaDTO;
 import com.intera.adegaunderground.dto.FiadoDTO;
 import com.intera.adegaunderground.dto.VendaBigNumberDTO;
 import com.intera.adegaunderground.dto.VendaDTO;
+import com.intera.adegaunderground.dto.VendaDetalheDTO;
 import com.intera.adegaunderground.entity.Evento;
 import com.intera.adegaunderground.repository.EventoRepository;
+import com.intera.adegaunderground.service.CancelamentoVendaService;
 import com.intera.adegaunderground.service.EventoService;
+import com.intera.adegaunderground.service.VendaConsultaService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,9 +29,29 @@ public class EventoController {
     @Autowired
     private EventoService eventoService;
 
+    @Autowired
+    private VendaConsultaService vendaConsultaService;
+
+    @Autowired
+    private CancelamentoVendaService cancelamentoVendaService;
+
     @GetMapping
     public ResponseEntity<List<Evento>> listar() {
         return ResponseEntity.ok(eventoRepository.findAll());
+    }
+
+    // Regex no id: não captura as rotas fixas como /eventos/fiados.
+    @GetMapping("/{id:\\d+}")
+    public ResponseEntity<VendaDetalheDTO> detalharVenda(@PathVariable Integer id) {
+        return ResponseEntity.ok(vendaConsultaService.detalhar(id));
+    }
+
+    // Cancelamento TOTAL: devolve estoque, ml e o dinheiro (pelo caixa informado). Devolve o detalhe atualizado.
+    @PostMapping("/{id:\\d+}/cancelamento")
+    public ResponseEntity<VendaDetalheDTO> cancelarVenda(@PathVariable Integer id,
+                                                         @Valid @RequestBody CancelarVendaDTO dto) {
+        cancelamentoVendaService.cancelarTotal(id, dto);
+        return ResponseEntity.ok(vendaConsultaService.detalhar(id));
     }
 
     @GetMapping("/vendas-mes")

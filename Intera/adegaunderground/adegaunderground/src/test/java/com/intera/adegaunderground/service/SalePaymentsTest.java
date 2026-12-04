@@ -34,13 +34,20 @@ class SalePaymentsTest {
     private ClienteRepository clients;
     private Cliente client;
     private Funcionario discountGrantor;
+    private FuncionarioRepository employees;
 
     @AfterEach
     void clearSecurity() {
         SecurityContextHolder.clearContext();
     }
 
-    private static void logIn(String email, String... authorities) {
+    private void logIn(String email, String... authorities) {
+        // Todo usuário logado existe no cadastro (o executor é lido do banco pelo e-mail do token).
+        if (employees != null && employees.findByEmail(email).isEmpty()) {
+            Funcionario user = new Funcionario();
+            user.setIdFuncionario(100);
+            when(employees.findByEmail(email)).thenReturn(Optional.of(user));
+        }
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 email, null, java.util.Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
     }
@@ -53,7 +60,7 @@ class SalePaymentsTest {
         items = mock(ItemEventoRepository.class);
         payments = mock(EventoPagamentoRepository.class);
         clients = mock(ClienteRepository.class);
-        FuncionarioRepository employees = mock(FuncionarioRepository.class);
+        employees = mock(FuncionarioRepository.class);
         FormaPagamentoRepository methods = mock(FormaPagamentoRepository.class);
         ReflectionTestUtils.setField(service, "eventoRepository", events);
         ReflectionTestUtils.setField(service, "produtoRepository", products);
@@ -64,13 +71,19 @@ class SalePaymentsTest {
         ReflectionTestUtils.setField(service, "eventoPagamentoRepository", payments);
         ReflectionTestUtils.setField(service, "entityManager", mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(service, "movimentacaoEstoqueService", mock(MovimentacaoEstoqueService.class));
+        CaixaService cashRegisters = mock(CaixaService.class);
+        ReflectionTestUtils.setField(service, "caixaService", cashRegisters);
+        Caixa openRegister = new Caixa();
+        openRegister.setIdCaixa(5);
+        when(cashRegisters.exigirCaixaAberto(5)).thenReturn(openRegister);
 
         when(employees.findById(1)).thenReturn(Optional.of(new Funcionario()));
         when(employees.findById(2)).thenReturn(Optional.of(new Funcionario()));
         discountGrantor = new Funcionario();
         discountGrantor.setIdFuncionario(9);
         when(employees.findByEmail("gerente@adega.com")).thenReturn(Optional.of(discountGrantor));
-        logIn("gerente@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_DESCONTO);
+        logIn("gerente@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_DESCONTO,
+                PermissaoCodigo.VENDAS_ATRIBUIR);
         client = new Cliente();
         client.setSaldoDevedor(BigDecimal.ZERO);
         when(clients.findById(7)).thenReturn(Optional.of(client));
@@ -107,7 +120,7 @@ class SalePaymentsTest {
 
     private VendaDTO sale(String extra, boolean paid, String form) {
         return JsonMapper.builder().build().readValue("""
-                {"idFuncionario":1,%s"formaPagamento":"%s","pago":%s,
+                {"idCaixa":5,"idFuncionario":1,%s"formaPagamento":"%s","pago":%s,
                  "itens":[{"idProduto":1,"quantidade":2}]%s}
                 """.formatted(paid ? "" : "\"idCliente\":7,", form, paid, extra), VendaDTO.class);
     }
@@ -127,7 +140,7 @@ class SalePaymentsTest {
         assertEquals(BigDecimal.ZERO.setScale(2), event.getDescontoValor());
         assertEquals(StatusVenda.CONCLUIDA, event.getStatus());
         assertFalse(event.getValoresEstimados());
-        assertSame(event.getFuncionario(), event.getExecutor());
+        assertSame(discountGrantor, event.getExecutor());
 
         ArgumentCaptor<ItemEvento> item = ArgumentCaptor.forClass(ItemEvento.class);
         verify(items).save(item.capture());
@@ -156,7 +169,7 @@ class SalePaymentsTest {
 
     @Test
     void discountWithoutPermissionIsForbiddenAndNothingIsSaved() {
-        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_ATRIBUIR);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.salvarVenda(sale(
                 ",\"descontoTipo\":\"VALOR\",\"descontoValor\":5,\"idFuncionarioDesconto\":2", true, "PIX")));
@@ -177,7 +190,7 @@ class SalePaymentsTest {
 
     @Test
     void saleWithoutDiscountDoesNotNeedDiscountPermission() {
-        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        logIn("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.VENDAS_ATRIBUIR);
 
         Evento event = service.salvarVenda(sale("", true, "PIX"));
 

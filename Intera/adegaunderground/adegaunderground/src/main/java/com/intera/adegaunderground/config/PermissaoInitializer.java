@@ -45,18 +45,13 @@ public class PermissaoInitializer implements ApplicationRunner {
             }
         }
 
-        // "Alterar preço" nasceu separada de "cadastrar produto". Só na primeira criação do código,
-        // quem já cadastrava produtos mantém o acesso; depois disso o administrador decide por usuário.
-        if (!existentes.contains(PermissaoCodigo.PRODUTOS_PRECO)) {
-            Permissao preco = permissaoRepository.findByPermissaoIn(List.of(PermissaoCodigo.PRODUTOS_PRECO)).get(0);
-            for (Funcionario f : funcionarioRepository.findAll()) {
-                boolean cadastra = f.getPermissoes().stream()
-                        .anyMatch(p -> PermissaoCodigo.PRODUTOS_CRIAR.equals(p.getPermissao()));
-                if (cadastra) {
-                    f.getPermissoes().add(preco);
-                }
-            }
-        }
+        // Códigos que nasceram separados de outros: só na primeira criação, quem já tinha o código-base
+        // mantém o acesso; depois disso o administrador decide por usuário.
+        herdarNaCriacao(existentes, PermissaoCodigo.PRODUTOS_PRECO, PermissaoCodigo.PRODUTOS_CRIAR);
+        herdarNaCriacao(existentes, PermissaoCodigo.VENDAS_ATRIBUIR, PermissaoCodigo.VENDAS_REGISTRAR);
+        herdarNaCriacao(existentes, PermissaoCodigo.CAIXA_ABRIR_FECHAR, PermissaoCodigo.USUARIOS_EDITAR);
+        // Depois da linha acima: numa base nova, quem acabou de herdar caixa_abrir_fechar também herda esta.
+        herdarNaCriacao(existentes, PermissaoCodigo.CAIXA_MOVIMENTAR, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
 
         // Contas anteriores ao controle de permissões mantêm o acesso total, mas só na carga inicial
         // (quando nenhum código existia). Depois disso, quem está sem permissões continua sem acesso
@@ -65,6 +60,19 @@ public class PermissaoInitializer implements ApplicationRunner {
             List<Permissao> conhecidas = permissaoRepository.findByPermissaoIn(PermissaoCodigo.TODAS);
             for (Funcionario legado : funcionarioRepository.findSemPermissoesConhecidas(PermissaoCodigo.TODAS)) {
                 legado.getPermissoes().addAll(conhecidas);
+            }
+        }
+    }
+
+    private void herdarNaCriacao(Set<String> existentes, String novo, String base) {
+        if (existentes.contains(novo)) {
+            return;
+        }
+        Permissao permissao = permissaoRepository.findByPermissaoIn(List.of(novo)).get(0);
+        for (Funcionario f : funcionarioRepository.findAll()) {
+            boolean tinhaBase = f.getPermissoes().stream().anyMatch(p -> base.equals(p.getPermissao()));
+            if (tinhaBase) {
+                f.getPermissoes().add(permissao);
             }
         }
     }
