@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 /**
  * Movimento de dinheiro na gaveta fora das vendas: entrada adicional, sangria e devolução em dinheiro,
  * com usuário, horário e motivo. Só a devolução tem venda ({@code idEvento}); sangria e entrada nunca.
+ * A devolução parcial também guarda {@code idDevolucao}; o cancelamento total não tem.
  */
 @Entity
 @Table(name = "movimento_caixa")
@@ -39,6 +40,9 @@ public class MovimentoCaixa {
     @Column(name = "id_evento")
     private Integer idEvento;
 
+    @Column(name = "id_devolucao")
+    private Integer idDevolucao;
+
     @Column(name = "criado_em", nullable = false)
     private LocalDateTime criadoEm = LocalDateTime.now();
 
@@ -56,6 +60,8 @@ public class MovimentoCaixa {
     public void setFuncionario(Funcionario funcionario) { this.funcionario = funcionario; }
     public Integer getIdEvento() { return idEvento; }
     public void setIdEvento(Integer idEvento) { this.idEvento = idEvento; }
+    public Integer getIdDevolucao() { return idDevolucao; }
+    public void setIdDevolucao(Integer idDevolucao) { this.idDevolucao = idDevolucao; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
     public void setCriadoEm(LocalDateTime criadoEm) { this.criadoEm = criadoEm; }
 }

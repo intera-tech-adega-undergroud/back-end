@@ -14,6 +14,7 @@ public record MovimentoCaixaDTO(
         Integer idFuncionario,
         String funcionario,
         Integer idEvento,
+        Integer idDevolucao,
         LocalDateTime criadoEm
 ) {
     public static MovimentoCaixaDTO de(MovimentoCaixa m) {
@@ -26,6 +27,7 @@ public record MovimentoCaixaDTO(
                 m.getFuncionario().getIdFuncionario(),
                 m.getFuncionario().getNomeUsuario(),
                 m.getIdEvento(),
+                m.getIdDevolucao(),
                 m.getCriadoEm()
         );
     }

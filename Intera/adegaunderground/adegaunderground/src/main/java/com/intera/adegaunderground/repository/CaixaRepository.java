@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -39,10 +40,18 @@ public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
     @Query(value = "select valor_esperado_calculado from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
     BigDecimal calcularValorEsperado(@Param("id") Integer id);
 
-    @Query(value = "select recebimentos_dinheiro as recebimentosDinheiro,"
+    @Query(value = "select id_caixa as idCaixa, recebimentos_dinheiro as recebimentosDinheiro,"
             + " recebimentos_eletronicos as recebimentosEletronicos,"
             + " entradas_adicionais as entradasAdicionais, sangrias as sangrias,"
             + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado"
             + " from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
     Optional<ResumoCaixa> resumo(@Param("id") Integer id);
+
+    // Resumo de vários caixas de uma vez (uma consulta por página da listagem).
+    @Query(value = "select id_caixa as idCaixa, recebimentos_dinheiro as recebimentosDinheiro,"
+            + " recebimentos_eletronicos as recebimentosEletronicos,"
+            + " entradas_adicionais as entradasAdicionais, sangrias as sangrias,"
+            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado"
+            + " from vw_caixa_resumo where id_caixa in (:ids)", nativeQuery = true)
+    List<ResumoCaixa> resumos(@Param("ids") Collection<Integer> ids);
 }

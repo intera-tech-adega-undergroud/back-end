@@ -119,15 +119,19 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.PUT, "/unidadesBebidas/**").hasAuthority(ESTOQUE_AJUSTE);
                     auth.requestMatchers(HttpMethod.DELETE, "/unidadesBebidas/**").hasAuthority(ESTOQUE_PERDAS);
 
-                    auth.requestMatchers(HttpMethod.GET, "/caixas/abertos").hasAnyAuthority(VENDAS_REGISTRAR, CAIXA_ABRIR_FECHAR);
+                    auth.requestMatchers(HttpMethod.GET, "/caixas/abertos").hasAnyAuthority(VENDAS_REGISTRAR, CAIXA_ABRIR_FECHAR, CAIXA_MOVIMENTAR);
                     auth.requestMatchers(HttpMethod.POST, "/caixas").hasAuthority(CAIXA_ABRIR_FECHAR);
                     auth.requestMatchers(HttpMethod.PATCH, "/caixas/*/fechar").hasAuthority(CAIXA_ABRIR_FECHAR);
-                    auth.requestMatchers(HttpMethod.GET, "/caixas/{id:\\d+}").hasAuthority(CAIXA_ABRIR_FECHAR);
+                    // Relatório e listagem: quem tem caixa_abrir_fechar vê qualquer caixa; os demais, só o próprio (regra no CaixaService).
+                    auth.requestMatchers(HttpMethod.GET, "/caixas/paginados", "/caixas/{id:\\d+}")
+                            .hasAnyAuthority(VENDAS_REGISTRAR, CAIXA_ABRIR_FECHAR, CAIXA_MOVIMENTAR);
                     auth.requestMatchers(HttpMethod.POST, "/caixas/*/sangrias", "/caixas/*/entradas").hasAuthority(CAIXA_MOVIMENTAR);
 
                     auth.requestMatchers(HttpMethod.POST, "/eventos/venda").hasAuthority(VENDAS_REGISTRAR);
+                    auth.requestMatchers(HttpMethod.GET, "/eventos/vendas/paginados").hasAuthority(VENDAS_HISTORICO);
                     auth.requestMatchers(HttpMethod.GET, "/eventos/{id:\\d+}").hasAuthority(VENDAS_HISTORICO);
-                    auth.requestMatchers(HttpMethod.POST, "/eventos/{id:\\d+}/cancelamento").hasAuthority(VENDAS_CANCELAR);
+                    auth.requestMatchers(HttpMethod.POST, "/eventos/{id:\\d+}/cancelamento",
+                            "/eventos/{id:\\d+}/devolucoes").hasAuthority(VENDAS_CANCELAR);
                     auth.requestMatchers(HttpMethod.GET, "/eventos", "/eventos/vendas-mes", "/eventos/faturamento-dia",
                             "/eventos/ranking-funcionarios", "/eventos/grafico-dashboard", "/itens-eventos").hasAuthority(VENDAS_HISTORICO);
                     auth.requestMatchers("/eventos/fiados", "/fiados/**").hasAuthority(VENDAS_REGISTRAR);

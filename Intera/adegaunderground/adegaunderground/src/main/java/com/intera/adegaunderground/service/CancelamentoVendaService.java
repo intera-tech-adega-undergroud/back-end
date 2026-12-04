@@ -23,15 +23,14 @@ import java.util.TreeMap;
 /**
  * Cancelamento de venda com devolução de estoque, de ml e de dinheiro.
  *
- * <p>Ponto de extensão: a devolução é descrita por um {@link PlanoDevolucao} (o que volta ao estoque,
- * o que volta às garrafas e quanto sai da gaveta) e aplicada por {@link #aplicar}. Hoje só existe o
- * plano TOTAL ({@link #planoTotal}), que marca a venda como CANCELADA. A devolução PARCIAL (schema em
- * análise) deve montar outro plano a partir dos itens escolhidos e reutilizar {@code aplicar}, sem
- * cancelar a venda.
+ * <p>A devolução é descrita por um {@link PlanoDevolucao} (o que volta ao estoque, o que volta às garrafas e
+ * quanto sai da gaveta) e aplicada por {@link #aplicar}. Aqui só existe o plano TOTAL ({@link #planoTotal}), que
+ * marca a venda como CANCELADA. A devolução PARCIAL fica em {@link DevolucaoParcialService}: tem tabela própria,
+ * reembolso em qualquer forma e movimento de estoque DEVOLUCAO.
  *
  * <p>Travas, na mesma ordem da venda para não haver deadlock: venda (exclusiva) → caixa da devolução
  * (exclusiva, como a sangria: o saldo da gaveta não pode mudar entre a conferência e a devolução) →
- * produtos em ordem crescente de id → garrafas em ordem crescente de id.
+ * produtos em ordem crescente de id → garrafas em ordem crescente de id → cliente (abate do fiado).
  */
 @Service
 public class CancelamentoVendaService {
@@ -47,6 +46,8 @@ public class CancelamentoVendaService {
     private final FuncionarioRepository funcionarioRepository;
     private final MovimentacaoEstoqueService movimentacaoEstoqueService;
     private final CaixaService caixaService;
+    private final DevolucaoRepository devolucaoRepository;
+    private final SaldoDevedorService saldoDevedorService;
     private final EntityManager entityManager;
 
     public CancelamentoVendaService(EventoRepository eventoRepository,
@@ -58,6 +59,8 @@ public class CancelamentoVendaService {
                                     FuncionarioRepository funcionarioRepository,
                                     MovimentacaoEstoqueService movimentacaoEstoqueService,
                                     CaixaService caixaService,
+                                    DevolucaoRepository devolucaoRepository,
+                                    SaldoDevedorService saldoDevedorService,
                                     EntityManager entityManager) {
         this.eventoRepository = eventoRepository;
         this.eventoPagamentoRepository = eventoPagamentoRepository;
@@ -68,14 +71,18 @@ public class CancelamentoVendaService {
         this.funcionarioRepository = funcionarioRepository;
         this.movimentacaoEstoqueService = movimentacaoEstoqueService;
         this.caixaService = caixaService;
+        this.devolucaoRepository = devolucaoRepository;
+        this.saldoDevedorService = saldoDevedorService;
         this.entityManager = entityManager;
     }
 
     /**
      * O que uma devolução desfaz. {@code estoque} e {@code volume} são as linhas dos livros gravadas pela
-     * venda que serão revertidas; {@code dinheiro} é o valor que sai da gaveta como DEVOLUCAO_DINHEIRO.
+     * venda que serão revertidas; {@code dinheiro} é o valor que sai da gaveta como DEVOLUCAO_DINHEIRO;
+     * {@code fiado} é o valor abatido do saldo devedor do cliente.
      */
-    record PlanoDevolucao(List<MovimentoEstoque> estoque, List<MovimentoVolume> volume, BigDecimal dinheiro) {
+    record PlanoDevolucao(List<MovimentoEstoque> estoque, List<MovimentoVolume> volume, BigDecimal dinheiro,
+                          BigDecimal fiado) {
     }
 
     @Transactional
@@ -92,6 +99,12 @@ public class CancelamentoVendaService {
         Caixa caixa = dto.idCaixa() == null ? null : caixaService.travarParaDevolucao(dto.idCaixa());
         Funcionario ator = usuarioLogado();
         String motivo = dto.motivo().trim();
+        // Pendente de decisão: o cancelamento total reverteria de novo o que a devolução parcial já devolveu
+        // (estoque, ml e dinheiro). Até lá, devolva o restante pela devolução parcial.
+        if (devolucaoRepository.existsByIdEvento(idEvento)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta venda já tem devolução parcial e não pode"
+                    + " ser cancelada inteira. Devolva os itens restantes pela devolução parcial.");
+        }
 
         aplicar(venda, planoTotal(venda), caixa, motivo, ator);
 
@@ -111,12 +124,14 @@ public class CancelamentoVendaService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Esta venda não tem os pagamentos registrados e não pode ser cancelada pelo sistema.");
         }
-        // Pendente de decisão: o que fazer com o saldo devedor do cliente ao cancelar venda fiado.
-        boolean temFiado = pagamentos.stream().anyMatch(p ->
-                Boolean.TRUE.equals(p.getFormaPagamento().getGeraSaldoDevedor()) && p.getValorAplicado().signum() > 0);
-        if (temFiado) {
+        // D-F (opção 1): o fiado da venda é abatido do saldo devedor, se o saldo atual cobrir o valor.
+        BigDecimal fiado = pagamentos.stream()
+                .filter(p -> Boolean.TRUE.equals(p.getFormaPagamento().getGeraSaldoDevedor()))
+                .map(EventoPagamento::getValorAplicado)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (fiado.signum() > 0 && venda.getCliente() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "O cancelamento de venda com parte em fiado ainda não está disponível.");
+                    "Esta venda tem parte em fiado mas não tem cliente; não é possível abater o saldo devedor.");
         }
         BigDecimal dinheiro = pagamentos.stream()
                 .filter(p -> Boolean.TRUE.equals(p.getFormaPagamento().getEhDinheiro()))
@@ -134,7 +149,7 @@ public class CancelamentoVendaService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Esta venda é anterior ao registro de movimentações de estoque e não pode ser cancelada pelo sistema.");
         }
-        return new PlanoDevolucao(estoque, volume, dinheiro);
+        return new PlanoDevolucao(estoque, volume, dinheiro, fiado);
     }
 
     /** Aplica um plano de devolução (total hoje; parcial no futuro). Não mexe no status da venda. */
@@ -183,6 +198,11 @@ public class CancelamentoVendaService {
             unidadeBebidaRepository.save(unidade);
             movimentacaoEstoqueService.registrarVolume(unidade, TipoMovimentoVolume.CANCELAMENTO, ml, mlAntes,
                     m.getIdProdutoVendido(), idEvento, idAtor);
+        }
+
+        // Cliente por último (mesma ordem de travas da venda).
+        if (plano.fiado().signum() > 0) {
+            saldoDevedorService.abater(venda.getCliente().getIdCliente(), plano.fiado(), "cancelar esta venda");
         }
     }
 

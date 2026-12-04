@@ -1,0 +1,85 @@
+package com.intera.adegaunderground.repository;
+
+import jakarta.persistence.Entity;
+import org.hibernate.Session;
+import org.hibernate.SessionFactory;
+import org.hibernate.boot.MetadataSources;
+import org.hibernate.boot.registry.StandardServiceRegistry;
+import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
+import org.hibernate.query.SelectionQuery;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.util.ClassUtils;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+/**
+ * Compila a JPQL do histórico de vendas contra o mapeamento real das entidades, com o dialeto MySQL e
+ * SEM banco (o Hibernate sobe sem conexão). Pega erro de nome de atributo, de tipo de parâmetro e de
+ * construtor da projeção, que de outro modo só apareceria em produção. Não executa a consulta: o
+ * resultado dos filtros contra dados reais precisa de MySQL.
+ */
+class SalesHistoryQueryTest {
+
+    private static StandardServiceRegistry registry;
+    private static SessionFactory sessionFactory;
+
+    @BeforeAll
+    static void bootHibernateWithoutDatabase() throws Exception {
+        registry = new StandardServiceRegistryBuilder()
+                .applySetting("hibernate.dialect", "org.hibernate.dialect.MySQLDialect")
+                .applySetting("hibernate.boot.allow_jdbc_metadata_access", "false")
+                .applySetting("hibernate.hbm2ddl.auto", "none")
+                .build();
+        MetadataSources sources = new MetadataSources(registry);
+        ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AnnotationTypeFilter(Entity.class));
+        for (BeanDefinition entity : scanner.findCandidateComponents("com.intera.adegaunderground.entity")) {
+            sources.addAnnotatedClass(ClassUtils.forName(entity.getBeanClassName(), null));
+        }
+        sessionFactory = sources.buildMetadata().buildSessionFactory();
+    }
+
+    @AfterAll
+    static void close() {
+        if (sessionFactory != null) sessionFactory.close();
+        if (registry != null) StandardServiceRegistryBuilder.destroy(registry);
+    }
+
+    @Test
+    void salesHistoryQueryCompilesWithAllFiltersBound() {
+        try (Session session = sessionFactory.openSession()) {
+            SelectionQuery<VendaHistoricoLinha> query = assertDoesNotThrow(() ->
+                    session.createSelectionQuery(CursorQueryRepository.SALES_HISTORY_JPQL, VendaHistoricoLinha.class));
+            assertDoesNotThrow(() -> query
+                    .setParameter("before", 30)
+                    .setParameter("idVenda", 42)
+                    .setParameter("start", LocalDateTime.of(2026, 12, 1, 0, 0))
+                    .setParameter("end", LocalDateTime.of(2026, 12, 4, 0, 0))
+                    .setParameter("idResponsavel", 4)
+                    .setParameter("idCaixa", 5));
+            assertNotNull(query);
+        }
+    }
+
+    @Test
+    void salesHistoryQueryAcceptsNullFilters() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session
+                    .createSelectionQuery(CursorQueryRepository.SALES_HISTORY_JPQL, VendaHistoricoLinha.class)
+                    .setParameter("before", 0)
+                    .setParameter("idVenda", null)
+                    .setParameter("start", null)
+                    .setParameter("end", null)
+                    .setParameter("idResponsavel", null)
+                    .setParameter("idCaixa", null));
+        }
+    }
+}

@@ -2,6 +2,7 @@ package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.dto.VendaDetalheDTO;
 import com.intera.adegaunderground.entity.*;
+import com.intera.adegaunderground.repository.CursorQueryRepository;
 import com.intera.adegaunderground.repository.EventoPagamentoRepository;
 import com.intera.adegaunderground.repository.EventoRepository;
 import com.intera.adegaunderground.repository.ItemEventoRepository;
@@ -29,7 +30,7 @@ class SaleDetailTest {
         events = mock(EventoRepository.class);
         items = mock(ItemEventoRepository.class);
         payments = mock(EventoPagamentoRepository.class);
-        service = new VendaConsultaService(events, items, payments);
+        service = new VendaConsultaService(events, items, payments, mock(CursorQueryRepository.class));
     }
 
     private Evento sale(int id, TipoEvento type) {

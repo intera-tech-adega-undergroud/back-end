@@ -35,6 +35,8 @@ class SaleCancellationTest {
     MovimentacaoEstoqueService ledgerWriter;
     CaixaService registers;
     EntityManager em;
+    DevolucaoRepository returns;
+    ClienteRepository clients;
     CancelamentoVendaService service;
     Funcionario junior;
     Evento sale;
@@ -52,8 +54,11 @@ class SaleCancellationTest {
         ledgerWriter = mock(MovimentacaoEstoqueService.class);
         registers = mock(CaixaService.class);
         em = mock(EntityManager.class);
+        returns = mock(DevolucaoRepository.class);
+        clients = mock(ClienteRepository.class);
+        when(clients.save(any(Cliente.class))).thenAnswer(i -> i.getArgument(0));
         service = new CancelamentoVendaService(events, payments, stockLedger, volumeLedger, products, bottles,
-                employees, ledgerWriter, registers, em);
+                employees, ledgerWriter, registers, returns, new SaldoDevedorService(em, clients), em);
 
         junior = new Funcionario();
         junior.setIdFuncionario(3);
@@ -201,12 +206,73 @@ class SaleCancellationTest {
     }
 
     @Test
-    void creditSaleCancellationIsNotAvailableYet() {
-        when(payments.findDivisaoDaVenda(10)).thenReturn(List.of(
-                payment("DINHEIRO", true, false, "10.00"), payment("FIADO", false, true, "40.00")));
+    void saleWithPartialReturnCannotBeCancelledWhole() {
+        when(returns.existsByIdEvento(10)).thenReturn(true);
+        when(payments.findDivisaoDaVenda(10)).thenReturn(List.of(payment("DINHEIRO", true, false, "10.00")));
 
         assertStatus(HttpStatus.CONFLICT, () -> service.cancelarTotal(10, new CancelarVendaDTO("x", 5)));
-        // O caixa informado é travado logo no início (antes das leituras comuns); nada sai dele.
+        verify(registers, never()).registrarDevolucaoDinheiro(any(), any(), any(), any(), any());
+        verifyNoInteractions(ledgerWriter);
+        assertEquals(StatusVenda.CONCLUIDA, sale.getStatus());
+    }
+
+    /** Venda de R$ 50: R$ 10 em dinheiro e R$ 40 em fiado, para um cliente com o saldo devedor informado. */
+    private Cliente creditSale(String debt) {
+        when(payments.findDivisaoDaVenda(10)).thenReturn(List.of(
+                payment("DINHEIRO", true, false, "10.00"), payment("FIADO", false, true, "40.00")));
+        when(stockLedger.findByIdEventoOrderByIdAsc(10)).thenReturn(List.of(stockRow(1, 7, TipoMovimentoEstoque.VENDA, -1)));
+        product(7, 0);
+        Cliente carlos = new Cliente();
+        carlos.setIdCliente(2);
+        carlos.setSaldoDevedor(new BigDecimal(debt));
+        sale.setCliente(carlos);
+        when(em.find(Cliente.class, 2, LockModeType.PESSIMISTIC_WRITE)).thenReturn(carlos);
+        return carlos;
+    }
+
+    @Test
+    void creditSaleCancellationLowersTheDebtByExactlyTheCreditPart() {
+        Cliente carlos = creditSale("100.00");
+
+        service.cancelarTotal(10, new CancelarVendaDTO("cliente desistiu", 5));
+
+        assertEquals(new BigDecimal("60.00"), carlos.getSaldoDevedor());
+        // Só a parte em dinheiro sai da gaveta; o fiado não passa pelo caixa.
+        verify(registers).registrarDevolucaoDinheiro(register, 10, new BigDecimal("10.00"), "cliente desistiu", junior);
+        assertEquals(StatusVenda.CANCELADA, sale.getStatus());
+    }
+
+    @Test
+    void creditSaleCancellationIsAllowedWhenTheDebtEqualsTheCreditPart() {
+        Cliente carlos = creditSale("40.00");
+
+        service.cancelarTotal(10, new CancelarVendaDTO("x", 5));
+
+        assertEquals(new BigDecimal("0.00"), carlos.getSaldoDevedor());
+        assertEquals(StatusVenda.CANCELADA, sale.getStatus());
+    }
+
+    @Test
+    void creditSaleCancellationIsRejectedWhenPartOfTheCreditWasAlreadyPaid() {
+        Cliente carlos = creditSale("30.00");
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.cancelarTotal(10, new CancelarVendaDTO("x", 5)));
+
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        assertTrue(e.getReason().contains("R$ 30.00") && e.getReason().contains("R$ 40.00")
+                && e.getReason().contains("já foi paga"), e.getReason());
+        assertEquals(new BigDecimal("30.00"), carlos.getSaldoDevedor());
+        assertEquals(StatusVenda.CONCLUIDA, sale.getStatus());
+        verify(clients, never()).save(any());
+    }
+
+    @Test
+    void creditSaleWithoutCustomerCannotBeCancelled() {
+        creditSale("100.00");
+        sale.setCliente(null);
+
+        assertStatus(HttpStatus.CONFLICT, () -> service.cancelarTotal(10, new CancelarVendaDTO("x", 5)));
         verify(registers, never()).registrarDevolucaoDinheiro(any(), any(), any(), any(), any());
         verifyNoInteractions(ledgerWriter);
     }

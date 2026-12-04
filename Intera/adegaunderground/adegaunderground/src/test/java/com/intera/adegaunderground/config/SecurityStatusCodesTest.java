@@ -30,6 +30,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -165,18 +166,37 @@ class SecurityStatusCodesTest {
         }
     }
 
-    // Relatório do caixa: caixa_abrir_fechar. A regra com {id:\d+} não pode capturar /caixas/abertos.
+    // Relatório e listagem: qualquer permissão de caixa ou de venda entra; quem vê o quê é decidido no
+    // CaixaService (próprio caixa x qualquer um). A regra com {id:\d+} não pode capturar /caixas/abertos.
     @Test
-    void registerReportRequiresTheOpenClosePermission() throws Exception {
-        loginAs("joao@adega.com", true, PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.CAIXA_MOVIMENTAR);
+    void registerReportAndListingNeedACashOrSalesPermission() throws Exception {
+        loginAs("estoquista@adega.com", true, PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.ESTOQUE_VER);
+        for (String code : new String[]{PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.CAIXA_ABRIR_FECHAR,
+                PermissaoCodigo.CAIXA_MOVIMENTAR}) {
+            loginAs(code + "@adega.com", true, code);
+        }
+
+        for (String path : new String[]{"/caixas/5", "/caixas/paginados", "/caixas/abertos"}) {
+            mvc.perform(get(path).header("Authorization", "Bearer token-estoquista@adega.com"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(semSendError());
+            for (String code : new String[]{PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.CAIXA_ABRIR_FECHAR,
+                    PermissaoCodigo.CAIXA_MOVIMENTAR}) {
+                mvc.perform(get(path).header("Authorization", "Bearer token-" + code + "@adega.com"))
+                        .andExpect(status().isOk());
+            }
+        }
+    }
+
+    @Test
+    void registerListingPassesTheFiltersToTheService() throws Exception {
         loginAs("junior@adega.com", true, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
 
-        mvc.perform(get("/caixas/5").header("Authorization", "Bearer token-joao@adega.com"))
-                .andExpect(status().isForbidden())
-                .andExpect(semSendError());
-        mvc.perform(get("/caixas/5").header("Authorization", "Bearer token-junior@adega.com"))
+        mvc.perform(get("/caixas/paginados").header("Authorization", "Bearer token-junior@adega.com")
+                        .param("cursor", "abc").param("limit", "10").param("status", "FECHADO")
+                        .param("dataInicio", "2026-12-01").param("dataFim", "2026-12-04").param("idResponsavel", "4"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/caixas/abertos").header("Authorization", "Bearer token-joao@adega.com"))
-                .andExpect(status().isOk());
+        verify(caixaService).listar("abc", 10, "FECHADO", java.time.LocalDate.of(2026, 12, 1),
+                java.time.LocalDate.of(2026, 12, 4), 4);
     }
 }

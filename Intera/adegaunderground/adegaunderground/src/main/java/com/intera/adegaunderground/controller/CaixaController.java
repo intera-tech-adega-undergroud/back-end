@@ -2,6 +2,7 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.dto.AbrirCaixaDTO;
 import com.intera.adegaunderground.dto.CaixaDTO;
+import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.FecharCaixaDTO;
 import com.intera.adegaunderground.dto.MovimentoCaixaDTO;
 import com.intera.adegaunderground.dto.MovimentoCaixaRequestDTO;
@@ -10,9 +11,11 @@ import com.intera.adegaunderground.service.CaixaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @SecurityRequirement(name = "bearerAuth")
@@ -30,6 +33,19 @@ public class CaixaController {
     @GetMapping("/abertos")
     public ResponseEntity<List<CaixaDTO>> listarAbertos() {
         return ResponseEntity.ok(caixaService.listarAbertos().stream().map(CaixaDTO::de).toList());
+    }
+
+    @Operation(summary = "Listar caixas com paginação por cursor (filtros: status, período de abertura, responsável)")
+    @GetMapping("/paginados")
+    public ResponseEntity<CursorPage<CaixaDTO>> listar(
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim,
+            @RequestParam(required = false) Integer idResponsavel
+    ) {
+        return ResponseEntity.ok(caixaService.listar(cursor, limit, status, dataInicio, dataFim, idResponsavel));
     }
 
     @Operation(summary = "Relatório do caixa: esperado x contado x diferença, resumo, formas de pagamento e movimentos")

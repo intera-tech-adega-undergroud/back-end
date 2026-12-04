@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 
 public interface EventoPagamentoRepository extends JpaRepository<EventoPagamento, Integer> {
@@ -14,6 +15,11 @@ public interface EventoPagamentoRepository extends JpaRepository<EventoPagamento
     @Query("select p from EventoPagamento p join fetch p.formaPagamento"
             + " where p.evento.idEvento = :idEvento order by p.idPagamento")
     List<EventoPagamento> findDivisaoDaVenda(@Param("idEvento") Integer idEvento);
+
+    // Divisão do pagamento de várias vendas de uma vez (uma consulta por página do histórico).
+    @Query("select p from EventoPagamento p join fetch p.formaPagamento"
+            + " where p.evento.idEvento in :ids order by p.evento.idEvento, p.idPagamento")
+    List<EventoPagamento> findDivisaoDasVendas(@Param("ids") Collection<Integer> ids);
 
     // Mesma base de vw_caixa_resumo: todos os pagamentos dos eventos do caixa (inclusive de vendas
     // canceladas, cujo estorno em dinheiro entra como movimento de caixa), pelo valor aplicado.

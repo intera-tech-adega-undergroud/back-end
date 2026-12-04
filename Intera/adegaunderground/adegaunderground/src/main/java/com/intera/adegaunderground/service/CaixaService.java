@@ -2,6 +2,7 @@ package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.CaixaDTO;
+import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.FecharCaixaDTO;
 import com.intera.adegaunderground.dto.MovimentoCaixaDTO;
 import com.intera.adegaunderground.dto.RelatorioCaixaDTO;
@@ -11,7 +12,9 @@ import com.intera.adegaunderground.entity.PermissaoCodigo;
 import com.intera.adegaunderground.entity.MovimentoCaixa;
 import com.intera.adegaunderground.entity.StatusCaixa;
 import com.intera.adegaunderground.entity.TipoMovimentoCaixa;
+import com.intera.adegaunderground.pagination.CursorCodec;
 import com.intera.adegaunderground.repository.CaixaRepository;
+import com.intera.adegaunderground.repository.CursorQueryRepository;
 import com.intera.adegaunderground.repository.EventoPagamentoRepository;
 import com.intera.adegaunderground.repository.MovimentoCaixaRepository;
 import com.intera.adegaunderground.repository.ResumoCaixa;
@@ -25,8 +28,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class CaixaService {
@@ -35,14 +42,17 @@ public class CaixaService {
     private final FuncionarioRepository funcionarioRepository;
     private final EventoPagamentoRepository eventoPagamentoRepository;
     private final MovimentoCaixaRepository movimentoCaixaRepository;
+    private final CursorQueryRepository cursorQueryRepository;
 
     public CaixaService(CaixaRepository caixaRepository, FuncionarioRepository funcionarioRepository,
                         EventoPagamentoRepository eventoPagamentoRepository,
-                        MovimentoCaixaRepository movimentoCaixaRepository) {
+                        MovimentoCaixaRepository movimentoCaixaRepository,
+                        CursorQueryRepository cursorQueryRepository) {
         this.caixaRepository = caixaRepository;
         this.funcionarioRepository = funcionarioRepository;
         this.eventoPagamentoRepository = eventoPagamentoRepository;
         this.movimentoCaixaRepository = movimentoCaixaRepository;
+        this.cursorQueryRepository = cursorQueryRepository;
     }
 
     /** Abre um caixa em nome do usuário logado. Cada funcionário tem no máximo um caixa aberto. */
@@ -137,6 +147,13 @@ public class CaixaService {
     @Transactional
     public MovimentoCaixa registrarDevolucaoDinheiro(Caixa caixaTravado, Integer idEvento, BigDecimal valor,
                                                      String motivo, Funcionario ator) {
+        return registrarDevolucaoDinheiro(caixaTravado, idEvento, null, valor, motivo, ator);
+    }
+
+    /** Como a anterior, ligada também à devolução parcial ({@code idDevolucao}; nula no cancelamento total). */
+    @Transactional
+    public MovimentoCaixa registrarDevolucaoDinheiro(Caixa caixaTravado, Integer idEvento, Integer idDevolucao,
+                                                     BigDecimal valor, String motivo, Funcionario ator) {
         if (idEvento == null) {
             throw new IllegalArgumentException("A devolução em dinheiro precisa estar ligada a uma venda.");
         }
@@ -150,14 +167,23 @@ public class CaixaService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "A devolução (R$ " + devolucao + ") é maior que o dinheiro em caixa (R$ " + emCaixa + ").");
         }
-        return salvarMovimento(caixaTravado, TipoMovimentoCaixa.DEVOLUCAO_DINHEIRO, devolucao, motivo, ator, idEvento);
+        MovimentoCaixa m = novoMovimento(caixaTravado, TipoMovimentoCaixa.DEVOLUCAO_DINHEIRO, devolucao, motivo, ator, idEvento);
+        m.setIdDevolucao(idDevolucao);
+        return movimentoCaixaRepository.save(m);
     }
 
-    /** Relatório do caixa: dados do fechamento, resumo da view, total por forma e os movimentos da gaveta. */
+    /**
+     * Relatório do caixa: dados do fechamento, resumo da view, total por forma e os movimentos da gaveta.
+     * Quem tem caixa_abrir_fechar vê qualquer caixa; os demais, só o próprio (403 nos outros).
+     */
     @Transactional(readOnly = true)
     public RelatorioCaixaDTO relatorio(Integer idCaixa) {
         Caixa caixa = caixaRepository.findById(idCaixa)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Caixa não encontrado"));
+        if (!UsuarioLogado.temPermissao(PermissaoCodigo.CAIXA_ABRIR_FECHAR)
+                && !caixa.getResponsavel().getIdFuncionario().equals(usuarioLogado().getIdFuncionario())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você só pode ver o seu próprio caixa.");
+        }
         Funcionario fechadoPor = caixa.getFechadoPor();
         return new RelatorioCaixaDTO(
                 CaixaDTO.de(caixa, resumo(idCaixa), totaisPorForma(idCaixa)),
@@ -177,6 +203,60 @@ public class CaixaService {
     @Transactional(readOnly = true)
     public List<TotalFormaPagamentoDTO> totaisPorForma(Integer idCaixa) {
         return eventoPagamentoRepository.totaisPorFormaNoCaixa(idCaixa);
+    }
+
+    /**
+     * Listagem paginada de caixas (cursor), do mais novo para o mais antigo, com o resumo da vw_caixa_resumo
+     * em cada linha ({@code pagamentos} vem vazio; o total por forma fica no relatório). Filtros opcionais e
+     * combinados. Sem caixa_abrir_fechar, a lista se limita aos caixas do próprio usuário.
+     */
+    @Transactional(readOnly = true)
+    public CursorPage<CaixaDTO> listar(String cursor, int limit, String status, LocalDate dataInicio,
+                                       LocalDate dataFim, Integer idResponsavel) {
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("O limite deve estar entre 1 e 100.");
+        }
+        StatusCaixa statusCaixa = status == null || status.isBlank() ? null : statusCaixa(status);
+        if (idResponsavel != null && idResponsavel < 1) {
+            throw new IllegalArgumentException("O responsável deve ser maior que zero.");
+        }
+        if (dataInicio != null && dataFim != null && dataInicio.isAfter(dataFim)) {
+            throw new IllegalArgumentException("A data inicial não pode ser depois da data final.");
+        }
+        if (LocalDate.MAX.equals(dataFim)) {
+            throw new IllegalArgumentException("Data final fora do intervalo permitido.");
+        }
+        if (!UsuarioLogado.temPermissao(PermissaoCodigo.CAIXA_ABRIR_FECHAR)) {
+            Integer proprio = usuarioLogado().getIdFuncionario();
+            if (idResponsavel != null && !idResponsavel.equals(proprio)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você só pode ver os seus próprios caixas.");
+            }
+            idResponsavel = proprio;
+        }
+
+        String scope = CursorCodec.scope("registers|" + statusCaixa + "|" + dataInicio + "|" + dataFim
+                + "|" + idResponsavel);
+        int before = CursorCodec.decode(cursor, scope);
+        List<Caixa> caixas = cursorQueryRepository.findRegistersBefore(before, limit, statusCaixa,
+                dataInicio == null ? null : dataInicio.atStartOfDay(),
+                dataFim == null ? null : dataFim.plusDays(1).atStartOfDay(),
+                idResponsavel);
+
+        List<Integer> ids = caixas.stream().limit(limit).map(Caixa::getIdCaixa).toList();
+        Map<Integer, ResumoCaixa> resumos = ids.isEmpty() ? Map.of() : caixaRepository.resumos(ids).stream()
+                .collect(Collectors.toMap(ResumoCaixa::getIdCaixa, r -> r));
+        List<CaixaDTO> rows = caixas.stream()
+                .map(c -> CaixaDTO.de(c, resumos.get(c.getIdCaixa()), List.of()))
+                .toList();
+        return CursorPage.from(rows, limit, scope, CaixaDTO::id);
+    }
+
+    private static StatusCaixa statusCaixa(String status) {
+        try {
+            return StatusCaixa.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Status deve ser ABERTO ou FECHADO.");
+        }
     }
 
     /** Valida o caixa de uma venda e o trava (compartilhado) até o fim da transação da venda. */
@@ -219,6 +299,11 @@ public class CaixaService {
 
     private MovimentoCaixa salvarMovimento(Caixa caixa, TipoMovimentoCaixa tipo, BigDecimal valor, String motivo,
                                            Funcionario ator, Integer idEvento) {
+        return movimentoCaixaRepository.save(novoMovimento(caixa, tipo, valor, motivo, ator, idEvento));
+    }
+
+    private static MovimentoCaixa novoMovimento(Caixa caixa, TipoMovimentoCaixa tipo, BigDecimal valor, String motivo,
+                                                Funcionario ator, Integer idEvento) {
         MovimentoCaixa m = new MovimentoCaixa();
         m.setCaixa(caixa);
         m.setTipo(tipo);
@@ -227,7 +312,7 @@ public class CaixaService {
         m.setFuncionario(ator);
         m.setIdEvento(idEvento);
         m.setCriadoEm(LocalDateTime.now());
-        return movimentoCaixaRepository.save(m);
+        return m;
     }
 
     private Funcionario usuarioLogado() {

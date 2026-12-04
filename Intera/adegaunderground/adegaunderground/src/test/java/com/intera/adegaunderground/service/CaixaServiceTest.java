@@ -1,5 +1,7 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.dto.CaixaDTO;
+import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.FecharCaixaDTO;
 import com.intera.adegaunderground.dto.RelatorioCaixaDTO;
 import com.intera.adegaunderground.dto.ResponsavelDTO;
@@ -11,23 +13,30 @@ import com.intera.adegaunderground.entity.MovimentoCaixa;
 import com.intera.adegaunderground.entity.StatusCaixa;
 import com.intera.adegaunderground.entity.TipoMovimentoCaixa;
 import com.intera.adegaunderground.repository.CaixaRepository;
+import com.intera.adegaunderground.repository.CursorQueryRepository;
 import com.intera.adegaunderground.repository.EventoPagamentoRepository;
 import com.intera.adegaunderground.repository.MovimentoCaixaRepository;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
+import com.intera.adegaunderground.repository.ResumoCaixa;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class CaixaServiceTest {
@@ -35,6 +44,7 @@ class CaixaServiceTest {
     private FuncionarioRepository employees;
     private EventoPagamentoRepository payments;
     private MovimentoCaixaRepository movements;
+    private CursorQueryRepository queries;
     private CaixaService service;
     private Funcionario junior;
 
@@ -44,8 +54,9 @@ class CaixaServiceTest {
         employees = mock(FuncionarioRepository.class);
         payments = mock(EventoPagamentoRepository.class);
         movements = mock(MovimentoCaixaRepository.class);
+        queries = mock(CursorQueryRepository.class);
         when(movements.save(any(MovimentoCaixa.class))).thenAnswer(i -> i.getArgument(0));
-        service = new CaixaService(registers, employees, payments, movements);
+        service = new CaixaService(registers, employees, payments, movements, queries);
         junior = employee(3, "Junior", "junior@adega.com");
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("junior@adega.com", null, List.of()));
@@ -330,5 +341,125 @@ class CaixaServiceTest {
         when(registers.findById(404)).thenReturn(Optional.empty());
 
         assertStatus(HttpStatus.NOT_FOUND, () -> service.relatorio(404));
+    }
+
+    private void loginWith(String email, String... permissions) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(email, null,
+                java.util.Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList()));
+    }
+
+    private Caixa registerOf(int id, Funcionario owner) {
+        Caixa c = openRegister(id);
+        c.setResponsavel(owner);
+        c.setStatus(StatusCaixa.ABERTO);
+        return c;
+    }
+
+    @Test
+    void withoutOpenClosePermissionTheReportOfSomeoneElsesRegisterIsForbidden() {
+        Funcionario joao = employee(4, "João Victor", "joao@adega.com");
+        when(registers.findById(7)).thenReturn(Optional.of(registerOf(7, joao)));
+        when(registers.findById(5)).thenReturn(Optional.of(registerOf(5, junior)));
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_MOVIMENTAR, PermissaoCodigo.VENDAS_REGISTRAR);
+
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.relatorio(7));
+        assertEquals(5, service.relatorio(5).caixa().id());
+        verify(movements, never()).findDoCaixa(7);
+    }
+
+    @Test
+    void withOpenClosePermissionAnyRegisterReportCanBeSeen() {
+        Funcionario joao = employee(4, "João Victor", "joao@adega.com");
+        when(registers.findById(7)).thenReturn(Optional.of(registerOf(7, joao)));
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+
+        assertEquals(4, service.relatorio(7).caixa().idResponsavel());
+    }
+
+    private ResumoCaixa summary(int id, String cashReceived) {
+        ResumoCaixa r = mock(ResumoCaixa.class);
+        when(r.getIdCaixa()).thenReturn(id);
+        when(r.getRecebimentosDinheiro()).thenReturn(new BigDecimal(cashReceived));
+        return r;
+    }
+
+    @Test
+    void listingPassesTheCombinedFiltersAndFillsTheSummaryOfEachRegister() {
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        Funcionario joao = employee(4, "João Victor", "joao@adega.com");
+        when(queries.findRegistersBefore(anyInt(), anyInt(), any(), any(), any(), any()))
+                .thenReturn(List.of(registerOf(9, joao), registerOf(8, joao)));
+        List<ResumoCaixa> summaries = List.of(summary(8, "80.00"), summary(9, "90.00"));
+        when(registers.resumos(List.of(9, 8))).thenReturn(summaries);
+
+        CursorPage<CaixaDTO> page = service.listar(null, 20, "fechado", LocalDate.of(2026, 12, 1),
+                LocalDate.of(2026, 12, 3), 4);
+
+        verify(queries).findRegistersBefore(0, 20, StatusCaixa.FECHADO, LocalDateTime.of(2026, 12, 1, 0, 0),
+                LocalDateTime.of(2026, 12, 4, 0, 0), 4);
+        assertEquals(List.of(9, 8), page.content().stream().map(CaixaDTO::id).toList());
+        // O resumo de cada linha vem do seu próprio caixa (a consulta em lote devolve fora de ordem).
+        assertEquals(new BigDecimal("90.00"), page.content().get(0).recebimentosDinheiro());
+        assertEquals(new BigDecimal("80.00"), page.content().get(1).recebimentosDinheiro());
+        assertEquals(List.of(), page.content().get(0).pagamentos());
+        assertFalse(page.hasNext());
+    }
+
+    @Test
+    void listingPaginatesWithACursorTiedToTheFilters() {
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        when(queries.findRegistersBefore(eq(0), anyInt(), any(), any(), any(), any()))
+                .thenReturn(List.of(registerOf(9, junior), registerOf(8, junior), registerOf(6, junior)));
+        when(registers.resumos(any())).thenReturn(List.of());
+
+        CursorPage<CaixaDTO> first = service.listar(null, 2, null, null, null, null);
+
+        assertTrue(first.hasNext());
+        assertEquals(List.of(9, 8), first.content().stream().map(CaixaDTO::id).toList());
+        verify(registers).resumos(List.of(9, 8));
+        service.listar(first.nextCursor(), 2, null, null, null, null);
+        verify(queries).findRegistersBefore(8, 2, null, null, null, null);
+        assertThrows(IllegalArgumentException.class, () -> service.listar(first.nextCursor(), 2, "ABERTO", null, null, null));
+    }
+
+    @Test
+    void withoutOpenClosePermissionTheListingOnlyShowsTheUsersOwnRegisters() {
+        employee(4, "João Victor", "joao@adega.com");
+        loginWith("junior@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        when(queries.findRegistersBefore(anyInt(), anyInt(), any(), any(), any(), any())).thenReturn(List.of());
+
+        service.listar(null, 20, null, null, null, null);
+        service.listar(null, 20, null, null, null, 3);
+
+        verify(queries, times(2)).findRegistersBefore(0, 20, null, null, null, 3);
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.listar(null, 20, null, null, null, 4));
+        verify(registers, never()).resumos(any());
+    }
+
+    @Test
+    void listingRejectsInvalidParameters() {
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        LocalDate d = LocalDate.of(2026, 12, 3);
+
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 0, null, null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 101, null, null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 20, "PENDENTE", null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 20, null, d, d.minusDays(1), null));
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 20, null, null, LocalDate.MAX, null));
+        assertThrows(IllegalArgumentException.class, () -> service.listar(null, 20, null, null, null, 0));
+        verify(queries, never()).findRegistersBefore(anyInt(), anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    void cashRefundOfAPartialReturnKeepsTheReturnId() {
+        Caixa c = registerOf(5, junior);
+        when(registers.calcularValorEsperado(5)).thenReturn(new BigDecimal("100.00"));
+
+        MovimentoCaixa m = service.registrarDevolucaoDinheiro(c, 42, 77, new BigDecimal("30"), "troca", junior);
+
+        assertEquals(TipoMovimentoCaixa.DEVOLUCAO_DINHEIRO, m.getTipo());
+        assertEquals(42, m.getIdEvento());
+        assertEquals(77, m.getIdDevolucao());
+        assertNull(service.registrarDevolucaoDinheiro(c, 42, new BigDecimal("1"), "total", junior).getIdDevolucao());
     }
 }
