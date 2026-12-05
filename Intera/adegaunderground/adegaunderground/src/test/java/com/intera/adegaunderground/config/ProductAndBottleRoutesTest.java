@@ -15,6 +15,7 @@ import com.intera.adegaunderground.repository.FuncionarioRepository;
 import com.intera.adegaunderground.repository.ProdutoRepository;
 import com.intera.adegaunderground.repository.UnidadeBebidaRepository;
 import com.intera.adegaunderground.service.CursorPaginationService;
+import com.intera.adegaunderground.service.EstoqueService;
 import com.intera.adegaunderground.service.HistoricoPrecoService;
 import com.intera.adegaunderground.service.UnidadeBebidaService;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +84,8 @@ class ProductAndBottleRoutesTest {
     private UnidadeBebidaRepository unidadeBebidaRepository;
     @MockitoBean
     private UnidadeBebidaService unidadeBebidaService;
+    @MockitoBean
+    private EstoqueService estoqueService;
 
     private String loginAs(String email, String... permissions) {
         Funcionario user = new Funcionario();
@@ -528,17 +531,154 @@ class ProductAndBottleRoutesTest {
         }
         org.junit.jupiter.api.Assertions.assertEquals("https://cdn.exemplo.com/heineken.png", p.getImagem());
         verify(produtoRepository, never()).save(any());
+        verifyNoInteractions(estoqueService);
     }
 
     @Test
     void createAcceptsTheImageAndIgnoresActive() throws Exception {
         String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
         stored(2, true);
+        when(estoqueService.cadastrar(any(Produto.class))).thenAnswer(i -> i.getArgument(0));
 
         mvc.perform(post("/produtos").header("Authorization", editor).contentType(MediaType.APPLICATION_JSON)
                         .content(productBody(",\"imagem\":\"https://img.adega.com/a.png\",\"ativo\":false")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.imagem").value("https://img.adega.com/a.png"))
                 .andExpect(jsonPath("$.ativo").value(true));
+    }
+
+    // ---- D-R: entrada, saldo inicial e perda/amostra/ajuste por unidade ----
+
+    @Test
+    void createGoesThroughTheStockServiceWithTheInitialQuantity() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        stored(2, true);
+        when(estoqueService.cadastrar(any(Produto.class))).thenAnswer(i -> {
+            Produto p = i.getArgument(0);
+            p.setIdProduto(50);
+            return p;
+        });
+
+        mvc.perform(post("/produtos").header("Authorization", editor).contentType(MediaType.APPLICATION_JSON)
+                        .content(productBody("")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.idProduto").value(50))
+                .andExpect(jsonPath("$.qtdUnidade").value(10));
+        verify(estoqueService).cadastrar(org.mockito.ArgumentMatchers.argThat(p -> p.getQtdUnidade() == 10));
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void entryNeedsTheEntryPermissionAndPassesTheOptionalReason() throws Exception {
+        String viewer = loginAs("ver@adega.com", PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.ESTOQUE_PERDAS);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/produtos/7/entrada")
+                        .header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantidade\":5}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(estoqueService);
+
+        String stock = loginAs("estoque@adega.com", PermissaoCodigo.ESTOQUE_ENTRADA);
+        Produto p = new Produto();
+        p.setIdProduto(7);
+        p.setQtdUnidade(15);
+        when(estoqueService.registrarEntrada(7, 5, "NF 123")).thenReturn(p);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/produtos/7/entrada")
+                        .header("Authorization", stock).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantidade\":5,\"motivo\":\"NF 123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idProduto").value(7))
+                .andExpect(jsonPath("$.qtdUnidade").value(15));
+
+        when(estoqueService.registrarEntrada(7, 5, null)).thenReturn(p);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/produtos/7/entrada")
+                        .header("Authorization", stock).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantidade\":5}"))
+                .andExpect(status().isOk());
+        verify(estoqueService).registrarEntrada(7, 5, null);
+    }
+
+    @Test
+    void invalidEntriesAreRejected() throws Exception {
+        String stock = loginAs("estoque@adega.com", PermissaoCodigo.ESTOQUE_ENTRADA);
+        for (String body : new String[]{"{\"quantidade\":0}", "{}",
+                "{\"quantidade\":1,\"motivo\":\"" + "a".repeat(256) + "\"}"}) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/produtos/7/entrada")
+                            .header("Authorization", stock).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(estoqueService);
+
+        when(estoqueService.registrarEntrada(99, 1, null))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Produto não encontrado."));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/produtos/99/entrada")
+                        .header("Authorization", stock).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantidade\":1}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void movementRouteNeedsALossOrAdjustmentPermission() throws Exception {
+        String entry = loginAs("entrada@adega.com", PermissaoCodigo.ESTOQUE_ENTRADA, PermissaoCodigo.PRODUTOS_CRIAR);
+        mvc.perform(post("/produtos/7/movimentos").header("Authorization", entry)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tipo\":\"PERDA\",\"quantidade\":1,\"motivo\":\"Quebra\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/produtos/7/movimentos").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tipo\":\"PERDA\",\"quantidade\":1,\"motivo\":\"Quebra\"}"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(estoqueService);
+    }
+
+    @Test
+    void movementIsCreatedWithTheLedgerRow() throws Exception {
+        String loss = loginAs("perdas@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
+        when(estoqueService.registrarMovimento(eq(7), any())).thenReturn(new com.intera.adegaunderground.dto.MovimentoEstoqueDTO(
+                81, new com.intera.adegaunderground.dto.MovimentoEstoqueDTO.ProdutoRef(7, "Heineken"), "PERDA", -2, 10, 8,
+                new com.intera.adegaunderground.dto.ResponsavelDTO(4, "João Victor"), "Quebra", null,
+                LocalDateTime.of(2026, 12, 5, 15, 0)));
+
+        mvc.perform(post("/produtos/7/movimentos").header("Authorization", loss)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tipo\":\"PERDA\",\"quantidade\":2,\"motivo\":\"Quebra\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(81))
+                .andExpect(jsonPath("$.produto.idProduto").value(7))
+                .andExpect(jsonPath("$.produto.nome").value("Heineken"))
+                .andExpect(jsonPath("$.tipo").value("PERDA"))
+                .andExpect(jsonPath("$.delta").value(-2))
+                .andExpect(jsonPath("$.saldoAnterior").value(10))
+                .andExpect(jsonPath("$.saldoPosterior").value(8))
+                .andExpect(jsonPath("$.responsavel.id").value(4))
+                .andExpect(jsonPath("$.responsavel.nome").value("João Victor"))
+                .andExpect(jsonPath("$.motivo").value("Quebra"))
+                .andExpect(jsonPath("$.idEvento").value(nullValue()))
+                .andExpect(jsonPath("$.criadoEm").value("2026-12-05T15:00:00"));
+        verify(estoqueService).registrarMovimento(7, new com.intera.adegaunderground.dto.MovimentoEstoqueRequestDTO(
+                com.intera.adegaunderground.entity.TipoMovimentoManual.PERDA, 2, "Quebra"));
+    }
+
+    @Test
+    void invalidMovementsAreRejected() throws Exception {
+        String both = loginAs("estoque@adega.com", PermissaoCodigo.ESTOQUE_PERDAS, PermissaoCodigo.ESTOQUE_AJUSTE);
+        for (String body : new String[]{
+                "{\"tipo\":\"ENTRADA\",\"quantidade\":1,\"motivo\":\"x\"}",
+                "{\"tipo\":\"VENDA\",\"quantidade\":1,\"motivo\":\"x\"}",
+                "{\"quantidade\":1,\"motivo\":\"x\"}",
+                "{\"tipo\":\"PERDA\",\"motivo\":\"x\"}",
+                "{\"tipo\":\"PERDA\",\"quantidade\":1}",
+                "{\"tipo\":\"PERDA\",\"quantidade\":1,\"motivo\":\"  \"}",
+                "{\"tipo\":\"AJUSTE\",\"quantidade\":1,\"motivo\":\"" + "a".repeat(256) + "\"}"}) {
+            mvc.perform(post("/produtos/7/movimentos").header("Authorization", both)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(estoqueService);
+
+        when(estoqueService.registrarMovimento(eq(7), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "maior que o saldo"));
+        mvc.perform(post("/produtos/7/movimentos").header("Authorization", both)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tipo\":\"AJUSTE\",\"quantidade\":-50,\"motivo\":\"Contagem\"}"))
+                .andExpect(status().isConflict());
     }
 }

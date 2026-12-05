@@ -3,6 +3,7 @@ package com.intera.adegaunderground.repository;
 import com.intera.adegaunderground.entity.Caixa;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.entity.StatusCaixa;
+import com.intera.adegaunderground.entity.TipoMovimentoEstoque;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
 
@@ -82,6 +83,61 @@ public class CursorQueryRepository {
                 .setParameter("after", after)
                 .setParameter("search", search)
                 .setParameter("incluirInativos", incluirInativos)
+                .setMaxResults(limit + 1)
+                .getResultList();
+    }
+
+    /**
+     * Livro de estoque em unidades (pública para o teste que a compila contra o mapeamento). O responsável é
+     * LEFT JOIN: venda antiga e movimentos sem usuário têm id_funcionario nulo.
+     */
+    public static final String STOCK_MOVEMENTS_JPQL = """
+            SELECT new com.intera.adegaunderground.repository.MovimentoEstoqueLinha(
+                m.id,
+                m.idProduto,
+                p.nome,
+                m.tipo,
+                m.quantidadeDelta,
+                m.saldoAnterior,
+                m.saldoPosterior,
+                m.idFuncionario,
+                f.nomeUsuario,
+                m.motivo,
+                m.idEvento,
+                m.criadoEm
+            )
+            FROM MovimentoEstoque m
+            JOIN Produto p ON p.idProduto = m.idProduto
+            LEFT JOIN Funcionario f ON f.idFuncionario = m.idFuncionario
+            WHERE (:before = 0 OR m.id < :before)
+              AND (:idProduto IS NULL OR m.idProduto = :idProduto)
+              AND (:tipo IS NULL OR m.tipo = :tipo)
+              AND (:start IS NULL OR m.criadoEm >= :start)
+              AND (:end IS NULL OR m.criadoEm < :end)
+              AND (:idFuncionario IS NULL OR m.idFuncionario = :idFuncionario)
+            ORDER BY m.id DESC
+            """;
+
+    /**
+     * Movimentos de estoque do mais novo para o mais antigo (por id). {@code before} = 0 é a primeira página.
+     * Filtros nulos são ignorados; o período é [start, end).
+     */
+    public List<MovimentoEstoqueLinha> findStockMovementsBefore(
+            int before,
+            int limit,
+            Integer idProduto,
+            TipoMovimentoEstoque tipo,
+            LocalDateTime start,
+            LocalDateTime end,
+            Integer idFuncionario
+    ) {
+        return entityManager.createQuery(STOCK_MOVEMENTS_JPQL, MovimentoEstoqueLinha.class)
+                .setParameter("before", before)
+                .setParameter("idProduto", idProduto)
+                .setParameter("tipo", tipo)
+                .setParameter("start", start)
+                .setParameter("end", end)
+                .setParameter("idFuncionario", idFuncionario)
                 .setMaxResults(limit + 1)
                 .getResultList();
     }

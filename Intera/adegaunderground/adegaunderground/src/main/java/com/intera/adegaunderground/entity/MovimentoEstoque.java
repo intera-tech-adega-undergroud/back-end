@@ -3,6 +3,8 @@ package com.intera.adegaunderground.entity;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.Set;
 
 /** Livro de movimentações de estoque (unidades). O saldo pode ficar negativo. */
 @Entity
@@ -40,6 +42,20 @@ public class MovimentoEstoque {
 
     @Column(name = "criado_em", nullable = false)
     private LocalDateTime criadoEm = LocalDateTime.now();
+
+    /**
+     * Tipos lançados à mão que exigem funcionário e motivo não vazio. É a mesma regra do CHECK
+     * chk_movimento_volume_responsavel (migration 015), que no banco só existe para movimento_volume.
+     */
+    public static final Set<TipoMovimentoEstoque> EXIGEM_RESPONSAVEL =
+            EnumSet.of(TipoMovimentoEstoque.PERDA, TipoMovimentoEstoque.AMOSTRA, TipoMovimentoEstoque.AJUSTE);
+
+    public void exigirResponsavel() {
+        if (EXIGEM_RESPONSAVEL.contains(tipo)
+                && (idFuncionario == null || motivo == null || motivo.trim().isEmpty())) {
+            throw new IllegalStateException("Movimento de estoque " + tipo + " exige funcionário e motivo.");
+        }
+    }
 
     public Integer getId() { return id; }
     public Integer getIdProduto() { return idProduto; }

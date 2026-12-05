@@ -2,6 +2,8 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EntradaEstoqueDTO;
+import com.intera.adegaunderground.dto.MovimentoEstoqueDTO;
+import com.intera.adegaunderground.dto.MovimentoEstoqueRequestDTO;
 import com.intera.adegaunderground.dto.ProdutoRequestDTO;
 import com.intera.adegaunderground.entity.Categoria;
 import com.intera.adegaunderground.entity.CategoriaBebida;
@@ -15,6 +17,7 @@ import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.StockProductDTO;
 import com.intera.adegaunderground.dto.HistoricoPrecoDTO;
 import com.intera.adegaunderground.service.CursorPaginationService;
+import com.intera.adegaunderground.service.EstoqueService;
 import com.intera.adegaunderground.service.HistoricoPrecoService;
 import org.springframework.format.annotation.DateTimeFormat;
 import jakarta.validation.Valid;
@@ -47,6 +50,9 @@ public class ProdutoController {
 
     @Autowired
     private HistoricoPrecoService historicoPrecoService;
+
+    @Autowired
+    private EstoqueService estoqueService;
 
     /** Por padrão oculta os excluídos (D-N); incluirInativos=true é para as telas de cadastro. */
     @GetMapping
@@ -131,7 +137,8 @@ public class ProdutoController {
         novoProduto.setVolumeMl(produto.volumeMl());
         novoProduto.setImagem(imagem);
 
-        Produto novoProdutoResposta = produtoRepository.save(novoProduto);
+        // D-R: quantidade inicial > 0 vira ENTRADA "Saldo inicial" no livro, na mesma transação.
+        Produto novoProdutoResposta = estoqueService.cadastrar(novoProduto);
         return ResponseEntity.status(201).body(novoProdutoResposta);
     }
 
@@ -164,26 +171,26 @@ public class ProdutoController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    /**
+     * Entrada de estoque (D-R): trava o produto, soma a quantidade e grava ENTRADA em movimento_estoque com o
+     * usuário logado, saldo antes/depois e o motivo opcional. Resposta: o produto atualizado (como antes).
+     */
     @PatchMapping("/{id}/entrada")
-    public ResponseEntity<?> entradaEstoque(
+    public ResponseEntity<Produto> entradaEstoque(
             @PathVariable Integer id,
             @RequestBody @Valid EntradaEstoqueDTO entrada) {
+        return ResponseEntity.ok(estoqueService.registrarEntrada(id, entrada.getQuantidade(), entrada.getMotivo()));
+    }
 
-        return produtoRepository.findById(id)
-                .map(produto -> {
-                    if (produto.getQtdUnidade() == null) {
-                        throw new IllegalArgumentException("Produto sem quantidade de estoque cadastrada.");
-                    }
-
-                    produto.setQtdUnidade(
-                            Math.addExact(produto.getQtdUnidade(), entrada.getQuantidade())
-                    );
-
-                    Produto produtoAtualizado = produtoRepository.save(produto);
-
-                    return ResponseEntity.ok(produtoAtualizado);
-                })
-                .orElse(ResponseEntity.notFound().build());
+    /**
+     * Perda, amostra ou ajuste de unidades (D-R). PERDA/AMOSTRA pedem estoque_perdas; AJUSTE, estoque_ajuste.
+     * Resposta 201 com o movimento gravado (mesmo formato de GET /estoque/movimentos).
+     */
+    @PostMapping("/{id}/movimentos")
+    public ResponseEntity<MovimentoEstoqueDTO> registrarMovimento(
+            @PathVariable Integer id,
+            @RequestBody @Valid MovimentoEstoqueRequestDTO movimento) {
+        return ResponseEntity.status(201).body(estoqueService.registrarMovimento(id, movimento));
     }
 
     private Categoria findCategory(ProdutoRequestDTO produto) {

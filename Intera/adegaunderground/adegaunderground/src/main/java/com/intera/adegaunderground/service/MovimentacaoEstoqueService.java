@@ -22,6 +22,13 @@ public class MovimentacaoEstoqueService {
 
     public void registrarEstoque(Produto produto, TipoMovimentoEstoque tipo, int delta, int saldoAnterior,
                                  Integer idEvento, Integer idFuncionario) {
+        registrarEstoque(produto, tipo, delta, saldoAnterior, idEvento, idFuncionario, null);
+    }
+
+    /** Igual ao anterior, com motivo (entrada, perda, amostra, ajuste); devolve o movimento gravado. */
+    public MovimentoEstoque registrarEstoque(Produto produto, TipoMovimentoEstoque tipo, int delta,
+                                             int saldoAnterior, Integer idEvento, Integer idFuncionario,
+                                             String motivo) {
         MovimentoEstoque m = new MovimentoEstoque();
         m.setIdProduto(produto.getIdProduto());
         m.setTipo(tipo);
@@ -30,7 +37,10 @@ public class MovimentacaoEstoqueService {
         m.setSaldoPosterior(Math.addExact(saldoAnterior, delta));
         m.setIdEvento(idEvento);
         m.setIdFuncionario(idFuncionario);
-        estoqueRepository.save(m);
+        m.setMotivo(motivo);
+        // PERDA, AMOSTRA e AJUSTE exigem funcionário e motivo (mesma regra do CHECK de movimento_volume).
+        m.exigirResponsavel();
+        return estoqueRepository.save(m);
     }
 
     public void registrarVolume(UnidadeBebida unidade, TipoMovimentoVolume tipo, int mlDelta, int mlAnterior,

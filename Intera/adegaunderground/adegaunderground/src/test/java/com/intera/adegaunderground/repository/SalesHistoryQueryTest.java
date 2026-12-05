@@ -121,4 +121,25 @@ class SalesHistoryQueryTest {
                     .setParameter("nome", "Heineken").setParameter("incluirInativos", false));
         }
     }
+
+    // D-S: livro de estoque com todos os filtros; D-P: composição e listagem de combos e o DELETE da composição.
+    @Test
+    void stockMovementAndComboQueriesCompile() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session.createSelectionQuery(CursorQueryRepository.STOCK_MOVEMENTS_JPQL,
+                            MovimentoEstoqueLinha.class)
+                    .setParameter("before", 0).setParameter("idProduto", 7)
+                    .setParameter("tipo", com.intera.adegaunderground.entity.TipoMovimentoEstoque.PERDA)
+                    .setParameter("start", java.time.LocalDateTime.of(2026, 12, 1, 0, 0))
+                    .setParameter("end", java.time.LocalDateTime.of(2026, 12, 6, 0, 0))
+                    .setParameter("idFuncionario", 4));
+            assertDoesNotThrow(() -> session.createSelectionQuery(ComboRepository.COMPONENTES_JPQL,
+                            com.intera.adegaunderground.entity.Combo.class)
+                    .setParameter("idCombo", 30));
+            assertDoesNotThrow(() -> session.createSelectionQuery(ComboRepository.LISTAGEM_JPQL,
+                    com.intera.adegaunderground.entity.Combo.class));
+            assertDoesNotThrow(() -> session.createMutationQuery(ComboRepository.APAGAR_COMPONENTES_JPQL)
+                    .setParameter("idCombo", 30));
+        }
+    }
 }
