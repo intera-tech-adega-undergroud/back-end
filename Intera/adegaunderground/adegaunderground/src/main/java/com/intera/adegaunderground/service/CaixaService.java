@@ -15,6 +15,7 @@ import com.intera.adegaunderground.entity.TipoMovimentoCaixa;
 import com.intera.adegaunderground.pagination.CursorCodec;
 import com.intera.adegaunderground.repository.CaixaRepository;
 import com.intera.adegaunderground.repository.CursorQueryRepository;
+import com.intera.adegaunderground.repository.DescontosCaixa;
 import com.intera.adegaunderground.repository.EventoPagamentoRepository;
 import com.intera.adegaunderground.repository.MovimentoCaixaRepository;
 import com.intera.adegaunderground.repository.ResumoCaixa;
@@ -30,6 +31,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -186,7 +188,7 @@ public class CaixaService {
         }
         Funcionario fechadoPor = caixa.getFechadoPor();
         return new RelatorioCaixaDTO(
-                CaixaDTO.de(caixa, resumo(idCaixa), totaisPorForma(idCaixa)),
+                CaixaDTO.de(caixa, resumo(idCaixa), descontos(idCaixa), totaisPorForma(idCaixa)),
                 caixa.getObservacao(),
                 fechadoPor == null ? null : fechadoPor.getIdFuncionario(),
                 fechadoPor == null ? null : fechadoPor.getNomeUsuario(),
@@ -197,6 +199,23 @@ public class CaixaService {
     @Transactional(readOnly = true)
     public ResumoCaixa resumo(Integer idCaixa) {
         return caixaRepository.resumo(idCaixa).orElse(null);
+    }
+
+    /** Descontos das vendas CONCLUIDAS do caixa (zero quando não houve). */
+    @Transactional(readOnly = true)
+    public DescontosCaixa descontos(Integer idCaixa) {
+        return descontosEmLote(List.of(idCaixa)).get(idCaixa);
+    }
+
+    /** Descontos de vários caixas numa consulta só; todo id pedido vem no mapa (zero quando não houve). */
+    private Map<Integer, DescontosCaixa> descontosEmLote(List<Integer> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, DescontosCaixa> porCaixa = new HashMap<>();
+        ids.forEach(id -> porCaixa.put(id, DescontosCaixa.zero(id)));
+        caixaRepository.descontos(ids).forEach(d -> porCaixa.put(d.idCaixa(), d));
+        return porCaixa;
     }
 
     /** Total recebido no caixa por forma de pagamento (divisão do pagamento no fechamento). */
@@ -245,8 +264,9 @@ public class CaixaService {
         List<Integer> ids = caixas.stream().limit(limit).map(Caixa::getIdCaixa).toList();
         Map<Integer, ResumoCaixa> resumos = ids.isEmpty() ? Map.of() : caixaRepository.resumos(ids).stream()
                 .collect(Collectors.toMap(ResumoCaixa::getIdCaixa, r -> r));
+        Map<Integer, DescontosCaixa> descontos = descontosEmLote(ids);
         List<CaixaDTO> rows = caixas.stream()
-                .map(c -> CaixaDTO.de(c, resumos.get(c.getIdCaixa()), List.of()))
+                .map(c -> CaixaDTO.de(c, resumos.get(c.getIdCaixa()), descontos.get(c.getIdCaixa()), List.of()))
                 .toList();
         return CursorPage.from(rows, limit, scope, CaixaDTO::id);
     }

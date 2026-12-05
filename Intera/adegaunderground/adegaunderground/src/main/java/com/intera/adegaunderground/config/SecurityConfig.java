@@ -107,6 +107,8 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/desativar", "/funcionarios/*/reativar").hasAuthority(USUARIOS_DESATIVAR);
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/senha").hasAuthority(USUARIOS_RESET);
 
+                    // Histórico de preços: produtos_preco (antes da regra geral de GET /produtos/**).
+                    auth.requestMatchers(HttpMethod.GET, "/produtos/*/historico-preco").hasAuthority(PRODUTOS_PRECO);
                     auth.requestMatchers(HttpMethod.GET, "/produtos", "/produtos/**").hasAuthority(PRODUTOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/produtos").hasAuthority(PRODUTOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/produtos/**").hasAuthority(PRODUTOS_CRIAR);
@@ -116,6 +118,8 @@ public class SecurityConfig {
 
                     auth.requestMatchers(HttpMethod.GET, "/unidadesBebidas", "/unidadesBebidas/**").hasAuthority(ESTOQUE_VER);
                     auth.requestMatchers(HttpMethod.POST, "/unidadesBebidas").hasAuthority(ESTOQUE_AJUSTE);
+                    // Saída de ml por amostra ou perda (D-H). O GET /unidadesBebidas/{id}/movimentos cai em estoque_ver.
+                    auth.requestMatchers(HttpMethod.POST, "/unidadesBebidas/*/saidas").hasAuthority(ESTOQUE_PERDAS);
                     auth.requestMatchers(HttpMethod.PUT, "/unidadesBebidas/**").hasAuthority(ESTOQUE_AJUSTE);
                     auth.requestMatchers(HttpMethod.DELETE, "/unidadesBebidas/**").hasAuthority(ESTOQUE_PERDAS);
 

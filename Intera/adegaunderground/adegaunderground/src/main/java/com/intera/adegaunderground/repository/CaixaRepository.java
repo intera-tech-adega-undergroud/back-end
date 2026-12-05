@@ -15,6 +15,21 @@ import java.util.Optional;
 
 public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
 
+    /**
+     * Descontos das vendas CONCLUIDAS de vários caixas numa consulta só (relatório, fechamento e listagem).
+     * Pública para o teste que a compila contra o mapeamento. Usa o idx_evento_caixa (migration 010).
+     */
+    String DESCONTOS_JPQL = "select new com.intera.adegaunderground.repository.DescontosCaixa("
+            + "e.idCaixa, sum(e.descontoValor), count(e)) from Evento e"
+            + " where e.idCaixa in (:ids)"
+            + " and e.tipo = com.intera.adegaunderground.entity.TipoEvento.VENDA"
+            + " and e.status = com.intera.adegaunderground.entity.StatusVenda.CONCLUIDA"
+            + " and e.descontoValor > 0"
+            + " group by e.idCaixa";
+
+    @Query(DESCONTOS_JPQL)
+    List<DescontosCaixa> descontos(@Param("ids") Collection<Integer> ids);
+
     // Venda: trava compartilhada. Várias vendas entram no mesmo caixa ao mesmo tempo,
     // mas o fechamento (trava exclusiva) espera as vendas em andamento terminarem.
     @Lock(LockModeType.PESSIMISTIC_READ)

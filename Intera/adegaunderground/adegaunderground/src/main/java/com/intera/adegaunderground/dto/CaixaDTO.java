@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.dto;
 
 import com.intera.adegaunderground.entity.Caixa;
+import com.intera.adegaunderground.repository.DescontosCaixa;
 import com.intera.adegaunderground.repository.ResumoCaixa;
 
 import java.math.BigDecimal;
@@ -10,7 +11,9 @@ import java.util.List;
 /**
  * Caixa. No fechamento vêm preenchidos o resumo da vw_caixa_resumo (recebimentos, entradas, sangrias,
  * devoluções) e {@code pagamentos}, o total por forma de pagamento. Na listagem de caixas abertos o
- * resumo vem nulo e {@code pagamentos} vazio.
+ * resumo vem nulo e {@code pagamentos} vazio. {@code totalDescontos} e {@code quantidadeVendasComDesconto}
+ * (vendas CONCLUIDAS do caixa) acompanham o resumo: preenchidos no fechamento, no relatório e na listagem
+ * paginada (zero quando não houve desconto); nulos na abertura e em /caixas/abertos.
  */
 public record CaixaDTO(
         Integer id,
@@ -28,13 +31,16 @@ public record CaixaDTO(
         BigDecimal entradasAdicionais,
         BigDecimal sangrias,
         BigDecimal devolucoesDinheiro,
+        BigDecimal totalDescontos,
+        Long quantidadeVendasComDesconto,
         List<TotalFormaPagamentoDTO> pagamentos
 ) {
     public static CaixaDTO de(Caixa c) {
-        return de(c, null, List.of());
+        return de(c, null, null, List.of());
     }
 
-    public static CaixaDTO de(Caixa c, ResumoCaixa r, List<TotalFormaPagamentoDTO> pagamentos) {
+    /** {@code d} nulo deixa os descontos nulos (mesma regra do resumo: só vem preenchido onde o resumo vem). */
+    public static CaixaDTO de(Caixa c, ResumoCaixa r, DescontosCaixa d, List<TotalFormaPagamentoDTO> pagamentos) {
         return new CaixaDTO(
                 c.getIdCaixa(),
                 c.getResponsavel().getIdFuncionario(),
@@ -51,6 +57,8 @@ public record CaixaDTO(
                 r == null ? null : r.getEntradasAdicionais(),
                 r == null ? null : r.getSangrias(),
                 r == null ? null : r.getDevolucoesDinheiro(),
+                d == null ? null : d.totalDescontos(),
+                d == null ? null : d.quantidadeVendasComDesconto(),
                 pagamentos
         );
     }

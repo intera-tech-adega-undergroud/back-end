@@ -13,7 +13,10 @@ import com.intera.adegaunderground.repository.CategoriaRepository;
 import com.intera.adegaunderground.repository.ProdutoRepository;
 import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.StockProductDTO;
+import com.intera.adegaunderground.dto.HistoricoPrecoDTO;
 import com.intera.adegaunderground.service.CursorPaginationService;
+import com.intera.adegaunderground.service.HistoricoPrecoService;
+import org.springframework.format.annotation.DateTimeFormat;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -21,6 +24,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -38,6 +42,9 @@ public class ProdutoController {
 
     @Autowired
     private CursorPaginationService pagination;
+
+    @Autowired
+    private HistoricoPrecoService historicoPrecoService;
 
     @GetMapping
     public ResponseEntity<List<Produto>> listarProdutos() {
@@ -115,11 +122,30 @@ public class ProdutoController {
         return ResponseEntity.status(201).body(novoProdutoResposta);
     }
 
+    /**
+     * Histórico de preços do produto (permissão produtos_preco). Datas AAAA-MM-DD, as duas ou nenhuma
+     * (padrão: últimos 90 dias); do mais recente para o mais antigo.
+     */
+    @GetMapping("/{id}/historico-preco")
+    public ResponseEntity<List<HistoricoPrecoDTO>> historicoPreco(
+            @PathVariable Integer id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim) {
+        return ResponseEntity.ok(historicoPrecoService.listar(id, dataInicio, dataFim));
+    }
+
+    /**
+     * Exclusão lógica (D-K): o produto fica com ativo=false. Não apaga a linha, então o histórico de preços
+     * (FK com ON DELETE CASCADE) e as vendas que o citam ficam intactos. Repetir o DELETE também devolve 204.
+     */
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deletar(@PathVariable Integer id) {
         return produtoRepository.findById(id)
                 .map(produto -> {
-                    produtoRepository.deleteById(id);
+                    if (!Boolean.FALSE.equals(produto.getAtivo())) {
+                        produto.setAtivo(false);
+                        produtoRepository.save(produto);
+                    }
                     return ResponseEntity.noContent().build();
                 })
                 .orElse(ResponseEntity.notFound().build());

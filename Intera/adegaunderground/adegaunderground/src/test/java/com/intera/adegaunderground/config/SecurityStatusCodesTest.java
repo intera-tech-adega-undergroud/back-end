@@ -1,6 +1,9 @@
 package com.intera.adegaunderground.config;
 
 import com.intera.adegaunderground.controller.CaixaController;
+import com.intera.adegaunderground.dto.CaixaDTO;
+import com.intera.adegaunderground.dto.RelatorioCaixaDTO;
+import com.intera.adegaunderground.repository.DescontosCaixa;
 import com.intera.adegaunderground.entity.Caixa;
 import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.MovimentoCaixa;
@@ -24,6 +27,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -33,7 +37,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -186,6 +192,43 @@ class SecurityStatusCodesTest {
                         .andExpect(status().isOk());
             }
         }
+    }
+
+    private static Caixa closedRegister(Funcionario owner) {
+        Caixa c = new Caixa();
+        c.setIdCaixa(5);
+        c.setResponsavel(owner);
+        c.setFundoInicial(new BigDecimal("100.00"));
+        c.setStatus(com.intera.adegaunderground.entity.StatusCaixa.FECHADO);
+        return c;
+    }
+
+    // D-J: o fechamento e o relatório trazem os descontos das vendas CONCLUIDAS do caixa (campos novos).
+    @Test
+    void closingAndReportCarryTheRegisterDiscounts() throws Exception {
+        loginAs("junior@adega.com", true, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        Funcionario owner = new Funcionario();
+        owner.setIdFuncionario(3);
+        owner.setNomeUsuario("Junior");
+        DescontosCaixa discounts = new DescontosCaixa(5, new BigDecimal("12.50"), 3L);
+        when(caixaService.fechar(eq(5), any())).thenReturn(closedRegister(owner));
+        when(caixaService.descontos(5)).thenReturn(discounts);
+        when(caixaService.totaisPorForma(5)).thenReturn(List.of());
+        when(caixaService.relatorio(5)).thenReturn(new RelatorioCaixaDTO(
+                CaixaDTO.de(closedRegister(owner), null, discounts, List.of()), null, 3, "Junior", List.of()));
+
+        mvc.perform(patch("/caixas/5/fechar").header("Authorization", "Bearer token-junior@adega.com")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"valorContado\":100}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDescontos").value(12.50))
+                .andExpect(jsonPath("$.quantidadeVendasComDesconto").value(3))
+                .andExpect(jsonPath("$.fundoInicial").value(100.00))
+                .andExpect(jsonPath("$.pagamentos").isArray());
+        mvc.perform(get("/caixas/5").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.caixa.totalDescontos").value(12.50))
+                .andExpect(jsonPath("$.caixa.quantidadeVendasComDesconto").value(3))
+                .andExpect(jsonPath("$.fechadoPor").value("Junior"));
     }
 
     @Test

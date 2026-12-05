@@ -3,6 +3,8 @@ package com.intera.adegaunderground.entity;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.Set;
 
 /** Livro de movimentações de volume (ml) de cada garrafa. */
 @Entity
@@ -43,6 +45,23 @@ public class MovimentoVolume {
 
     @Column(name = "criado_em", nullable = false)
     private LocalDateTime criadoEm = LocalDateTime.now();
+
+    /** Tipos que exigem funcionário e motivo não vazio (CHECK chk_movimento_volume_responsavel, migration 015). */
+    public static final Set<TipoMovimentoVolume> EXIGEM_RESPONSAVEL =
+            EnumSet.of(TipoMovimentoVolume.PERDA, TipoMovimentoVolume.AMOSTRA, TipoMovimentoVolume.AJUSTE);
+
+    /**
+     * Mesma regra do CHECK da 015, verificada antes de gravar: falha aqui (com mensagem clara) em vez de erro de
+     * constraint no banco. Chamada pelo MovimentacaoEstoqueService e pelo JPA (@PrePersist/@PreUpdate).
+     */
+    @PrePersist
+    @PreUpdate
+    public void exigirResponsavel() {
+        if (EXIGEM_RESPONSAVEL.contains(tipo)
+                && (idFuncionario == null || motivo == null || motivo.trim().isEmpty())) {
+            throw new IllegalStateException("Movimento de volume " + tipo + " exige funcionário e motivo.");
+        }
+    }
 
     public Integer getId() { return id; }
     public Integer getIdUnidadeBebida() { return idUnidadeBebida; }

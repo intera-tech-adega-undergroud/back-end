@@ -65,7 +65,7 @@ public class CaixaController {
     public ResponseEntity<CaixaDTO> fechar(@PathVariable Integer id, @Valid @RequestBody FecharCaixaDTO dto) {
         // Depois do fechamento o caixa não recebe mais vendas, então os totais lidos aqui são os finais.
         return ResponseEntity.ok(CaixaDTO.de(caixaService.fechar(id, dto),
-                caixaService.resumo(id), caixaService.totaisPorForma(id)));
+                caixaService.resumo(id), caixaService.descontos(id), caixaService.totaisPorForma(id)));
     }
 
     @Operation(summary = "Registrar sangria (retirada de dinheiro); não pode passar do dinheiro em caixa")

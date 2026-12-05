@@ -1,0 +1,353 @@
+package com.intera.adegaunderground.config;
+
+import com.intera.adegaunderground.controller.ProdutoController;
+import com.intera.adegaunderground.controller.UnidadeBebidaController;
+import com.intera.adegaunderground.dto.HistoricoPrecoDTO;
+import com.intera.adegaunderground.dto.MovimentoVolumeDTO;
+import com.intera.adegaunderground.entity.Funcionario;
+import com.intera.adegaunderground.entity.OrigemPreco;
+import com.intera.adegaunderground.entity.Permissao;
+import com.intera.adegaunderground.entity.PermissaoCodigo;
+import com.intera.adegaunderground.entity.Produto;
+import com.intera.adegaunderground.entity.TipoSaidaVolume;
+import com.intera.adegaunderground.repository.CategoriaRepository;
+import com.intera.adegaunderground.repository.FuncionarioRepository;
+import com.intera.adegaunderground.repository.ProdutoRepository;
+import com.intera.adegaunderground.repository.UnidadeBebidaRepository;
+import com.intera.adegaunderground.service.CursorPaginationService;
+import com.intera.adegaunderground.service.HistoricoPrecoService;
+import com.intera.adegaunderground.service.UnidadeBebidaService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.web.FilterChainProxy;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Rotas do D-K (histórico de preços, exclusão lógica de produto) e do D-H/D-I (saídas e movimentos da garrafa,
+ * exclusão de garrafa com movimentos): permissões, contrato JSON e códigos de erro.
+ */
+@WebMvcTest({ProdutoController.class, UnidadeBebidaController.class})
+@Import({SecurityConfig.class, JwtFilter.class})
+class ProductAndBottleRoutesTest {
+
+    @Autowired
+    private WebApplicationContext context;
+
+    @Autowired
+    private FilterChainProxy securityFilterChain;
+
+    private MockMvc mvc;
+
+    @MockitoBean
+    private TokenService tokenService;
+    @MockitoBean
+    private FuncionarioRepository funcionarioRepository;
+    @MockitoBean
+    private ProdutoRepository produtoRepository;
+    @MockitoBean
+    private CategoriaRepository categoriaRepository;
+    @MockitoBean
+    private CursorPaginationService pagination;
+    @MockitoBean
+    private HistoricoPrecoService historicoPrecoService;
+    @MockitoBean
+    private UnidadeBebidaRepository unidadeBebidaRepository;
+    @MockitoBean
+    private UnidadeBebidaService unidadeBebidaService;
+
+    private String loginAs(String email, String... permissions) {
+        Funcionario user = new Funcionario();
+        user.setEmail(email);
+        user.setAtivo(true);
+        Set<Permissao> granted = new HashSet<>();
+        for (String code : permissions) {
+            Permissao p = new Permissao();
+            p.setPermissao(code);
+            granted.add(p);
+        }
+        user.setPermissoes(granted);
+        when(tokenService.validarToken("token-" + email)).thenReturn(email);
+        when(funcionarioRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        return "Bearer token-" + email;
+    }
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilterChain).build();
+    }
+
+    // ---- D-K: histórico de preços ----
+
+    @Test
+    void priceHistoryRequiresThePricePermission() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.ESTOQUE_HISTORICO);
+
+        mvc.perform(get("/produtos/7/historico-preco").header("Authorization", viewer))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/produtos/7/historico-preco"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(historicoPrecoService);
+    }
+
+    @Test
+    void priceHistoryReturnsTheContractFields() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_PRECO);
+        when(historicoPrecoService.listar(7, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30))).thenReturn(List.of(
+                new HistoricoPrecoDTO(new BigDecimal("10.00"), new BigDecimal("12.00"), 2, "Junior",
+                        LocalDateTime.of(2026, 11, 20, 18, 30), OrigemPreco.APLICACAO),
+                new HistoricoPrecoDTO(null, new BigDecimal("10.00"), null, null,
+                        LocalDateTime.of(2026, 11, 1, 9, 0), OrigemPreco.INICIAL)));
+
+        mvc.perform(get("/produtos/7/historico-preco").header("Authorization", junior)
+                        .param("dataInicio", "2026-11-01").param("dataFim", "2026-11-30"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].precoAnterior").value(10.00))
+                .andExpect(jsonPath("$[0].precoNovo").value(12.00))
+                .andExpect(jsonPath("$[0].idFuncionario").value(2))
+                .andExpect(jsonPath("$[0].funcionario").value("Junior"))
+                .andExpect(jsonPath("$[0].alteradoEm").value("2026-11-20T18:30:00"))
+                .andExpect(jsonPath("$[0].origem").value("APLICACAO"))
+                .andExpect(jsonPath("$[1].precoAnterior").value(nullValue()))
+                .andExpect(jsonPath("$[1].funcionario").value(nullValue()))
+                .andExpect(jsonPath("$[1].origem").value("INICIAL"));
+    }
+
+    @Test
+    void priceHistoryWithoutDatesPassesNullsToTheService() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_PRECO);
+
+        mvc.perform(get("/produtos/7/historico-preco").header("Authorization", junior))
+                .andExpect(status().isOk());
+        verify(historicoPrecoService).listar(7, null, null);
+    }
+
+    @Test
+    void priceHistoryErrors() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_PRECO);
+        when(historicoPrecoService.listar(eq(99), any(), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Produto não encontrado"));
+        when(historicoPrecoService.listar(eq(7), eq(LocalDate.of(2026, 12, 3)), eq(LocalDate.of(2026, 12, 1))))
+                .thenThrow(new IllegalArgumentException("A data inicial não pode ser depois da data final."));
+
+        mvc.perform(get("/produtos/99/historico-preco").header("Authorization", junior))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/produtos/7/historico-preco").header("Authorization", junior)
+                        .param("dataInicio", "2026-12-03").param("dataFim", "2026-12-01"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/produtos/7/historico-preco").header("Authorization", junior)
+                        .param("dataInicio", "03/12/2026").param("dataFim", "2026-12-04"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void otherProductReadsStillOnlyNeedTheViewPermission() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        when(produtoRepository.findById(7)).thenReturn(Optional.of(new Produto()));
+
+        mvc.perform(get("/produtos/7").header("Authorization", viewer)).andExpect(status().isOk());
+    }
+
+    // ---- D-K: exclusão lógica ----
+
+    @Test
+    void deletingAProductOnlyDeactivatesIt() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_EXCLUIR);
+        Produto p = new Produto();
+        p.setIdProduto(7);
+        p.setAtivo(true);
+        when(produtoRepository.findById(7)).thenReturn(Optional.of(p));
+
+        mvc.perform(delete("/produtos/7").header("Authorization", junior)).andExpect(status().isNoContent());
+
+        assertFalse(p.getAtivo());
+        verify(produtoRepository).save(p);
+        verify(produtoRepository, never()).deleteById(any());
+        verify(produtoRepository, never()).delete(any());
+    }
+
+    @Test
+    void deletingAnAlreadyInactiveProductIsStill204AndWritesNothing() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_EXCLUIR);
+        Produto p = new Produto();
+        p.setIdProduto(7);
+        p.setAtivo(false);
+        when(produtoRepository.findById(7)).thenReturn(Optional.of(p));
+
+        mvc.perform(delete("/produtos/7").header("Authorization", junior)).andExpect(status().isNoContent());
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void deletingAnUnknownProductIsNotFoundAndNeedsTheDeletePermission() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_EXCLUIR);
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.PRODUTOS_CRIAR);
+        when(produtoRepository.findById(99)).thenReturn(Optional.empty());
+
+        mvc.perform(delete("/produtos/99").header("Authorization", junior)).andExpect(status().isNotFound());
+        mvc.perform(delete("/produtos/7").header("Authorization", viewer)).andExpect(status().isForbidden());
+    }
+
+    // ---- D-H: saídas de ml ----
+
+    private static final String EXIT_BODY = "{\"tipo\":\"AMOSTRA\",\"ml\":30,\"motivo\":\"degustação\"}";
+
+    @Test
+    void bottleExitRequiresTheLossPermission() throws Exception {
+        String seller = loginAs("joao@adega.com", PermissaoCodigo.ESTOQUE_VER, PermissaoCodigo.ESTOQUE_AJUSTE);
+
+        mvc.perform(post("/unidadesBebidas/1/saidas").header("Authorization", seller)
+                        .contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(unidadeBebidaService);
+    }
+
+    @Test
+    void bottleExitIsCreatedWithTheMovement() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
+        when(unidadeBebidaService.registrarSaida(eq(1), any())).thenReturn(new MovimentoVolumeDTO(50, 1, "AMOSTRA",
+                -30, 900, 870, null, null, 3, "Junior", "degustação", LocalDateTime.of(2026, 12, 5, 20, 0)));
+
+        mvc.perform(post("/unidadesBebidas/1/saidas").header("Authorization", junior)
+                        .contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.tipo").value("AMOSTRA"))
+                .andExpect(jsonPath("$.mlDelta").value(-30))
+                .andExpect(jsonPath("$.mlAnterior").value(900))
+                .andExpect(jsonPath("$.mlPosterior").value(870))
+                .andExpect(jsonPath("$.idFuncionario").value(3))
+                .andExpect(jsonPath("$.funcionario").value("Junior"))
+                .andExpect(jsonPath("$.motivo").value("degustação"));
+        verify(unidadeBebidaService).registrarSaida(1,
+                new com.intera.adegaunderground.dto.SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 30, "degustação"));
+    }
+
+    @Test
+    void invalidBottleExitsAreRejected() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
+
+        for (String body : new String[]{
+                EXIT_BODY.replace("AMOSTRA", "VENDA"),
+                EXIT_BODY.replace("AMOSTRA", "AJUSTE"),
+                EXIT_BODY.replace("\"ml\":30", "\"ml\":0"),
+                EXIT_BODY.replace("\"ml\":30", "\"ml\":-5"),
+                EXIT_BODY.replace("\"motivo\":\"degustação\"", "\"motivo\":\" \""),
+                EXIT_BODY.replace(",\"motivo\":\"degustação\"", ""),
+                EXIT_BODY.replace("\"tipo\":\"AMOSTRA\",", "")}) {
+            mvc.perform(post("/unidadesBebidas/1/saidas").header("Authorization", junior)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(unidadeBebidaService);
+    }
+
+    @Test
+    void bottleExitAboveTheVolumeIsAConflict() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
+        when(unidadeBebidaService.registrarSaida(eq(1), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "maior que o volume"));
+
+        mvc.perform(post("/unidadesBebidas/1/saidas").header("Authorization", junior)
+                        .contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY))
+                .andExpect(status().isConflict());
+    }
+
+    // ---- Movimentos e exclusão da garrafa ----
+
+    @Test
+    void bottleMovementsNeedTheStockViewPermission() throws Exception {
+        String stock = loginAs("estoque@adega.com", PermissaoCodigo.ESTOQUE_VER);
+        String seller = loginAs("joao@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        when(unidadeBebidaService.movimentos(1)).thenReturn(List.of());
+
+        mvc.perform(get("/unidadesBebidas/1/movimentos").header("Authorization", stock))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+        mvc.perform(get("/unidadesBebidas/1/movimentos").header("Authorization", seller))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void deletingABottleWithMovementsIsAConflict() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "tem movimentações"))
+                .when(unidadeBebidaService).excluir(1);
+
+        mvc.perform(delete("/unidadesBebidas/1").header("Authorization", junior))
+                .andExpect(status().isConflict());
+        mvc.perform(delete("/unidadesBebidas/2").header("Authorization", junior))
+                .andExpect(status().isNoContent());
+        verify(unidadeBebidaService).excluir(2);
+        verify(unidadeBebidaRepository, never()).deleteById(anyInt());
+    }
+
+    @Test
+    void bottlePutGoesThroughTheServiceThatRecordsTheAdjustment() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_AJUSTE);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/unidadesBebidas/1")
+                        .header("Authorization", junior).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mlInicial\":1000,\"mlAtual\":850,\"status\":\"ABERTO\",\"produto\":{\"idProduto\":20}}"))
+                .andExpect(status().isOk());
+        verify(unidadeBebidaService).atualizar(eq(1), any());
+    }
+
+    // Migration 015: o AJUSTE do PUT leva motivo. Campo opcional no corpo, até 255, e não sai na resposta.
+    private static final String PUT_BODY =
+            "{\"mlInicial\":1000,\"mlAtual\":850,\"status\":\"ABERTO\",\"produto\":{\"idProduto\":20}%s}";
+
+    @Test
+    void bottlePutAcceptsAnOptionalReasonAndPassesItToTheService() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_AJUSTE);
+        org.mockito.ArgumentCaptor<com.intera.adegaunderground.entity.UnidadeBebida> sent =
+                org.mockito.ArgumentCaptor.forClass(com.intera.adegaunderground.entity.UnidadeBebida.class);
+        when(unidadeBebidaService.atualizar(eq(1), sent.capture())).thenAnswer(i -> i.getArgument(1));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/unidadesBebidas/1")
+                        .header("Authorization", junior).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(PUT_BODY, ",\"motivo\":\"contagem\"")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mlAtual").value(850))
+                .andExpect(jsonPath("$.motivo").doesNotExist());
+        org.junit.jupiter.api.Assertions.assertEquals("contagem", sent.getValue().getMotivo());
+    }
+
+    @Test
+    void bottlePutWithAReasonOver255CharactersIsRejected() throws Exception {
+        String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_AJUSTE);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/unidadesBebidas/1")
+                        .header("Authorization", junior).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(PUT_BODY, ",\"motivo\":\"" + "x".repeat(256) + "\"")))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(unidadeBebidaService);
+    }
+}

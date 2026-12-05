@@ -35,6 +35,13 @@ public class MovimentacaoEstoqueService {
 
     public void registrarVolume(UnidadeBebida unidade, TipoMovimentoVolume tipo, int mlDelta, int mlAnterior,
                                 Integer idProdutoVendido, Integer idEvento, Integer idFuncionario) {
+        registrarVolume(unidade, tipo, mlDelta, mlAnterior, idProdutoVendido, idEvento, idFuncionario, null);
+    }
+
+    /** Igual ao anterior, com motivo (amostra, perda, ajuste); devolve o movimento gravado. */
+    public MovimentoVolume registrarVolume(UnidadeBebida unidade, TipoMovimentoVolume tipo, int mlDelta,
+                                           int mlAnterior, Integer idProdutoVendido, Integer idEvento,
+                                           Integer idFuncionario, String motivo) {
         MovimentoVolume m = new MovimentoVolume();
         m.setIdUnidadeBebida(unidade.getIdUnidadeBebida());
         m.setTipo(tipo);
@@ -44,6 +51,9 @@ public class MovimentacaoEstoqueService {
         m.setIdProdutoVendido(idProdutoVendido);
         m.setIdEvento(idEvento);
         m.setIdFuncionario(idFuncionario);
-        volumeRepository.save(m);
+        m.setMotivo(motivo);
+        // PERDA, AMOSTRA e AJUSTE exigem funcionário e motivo (CHECK da migration 015).
+        m.exigirResponsavel();
+        return volumeRepository.save(m);
     }
 }

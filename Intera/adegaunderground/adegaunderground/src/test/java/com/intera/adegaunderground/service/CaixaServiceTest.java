@@ -14,6 +14,7 @@ import com.intera.adegaunderground.entity.StatusCaixa;
 import com.intera.adegaunderground.entity.TipoMovimentoCaixa;
 import com.intera.adegaunderground.repository.CaixaRepository;
 import com.intera.adegaunderground.repository.CursorQueryRepository;
+import com.intera.adegaunderground.repository.DescontosCaixa;
 import com.intera.adegaunderground.repository.EventoPagamentoRepository;
 import com.intera.adegaunderground.repository.MovimentoCaixaRepository;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
@@ -405,6 +406,57 @@ class CaixaServiceTest {
         assertFalse(page.hasNext());
     }
 
+    // D-J: descontos das vendas CONCLUIDAS do caixa no relatório, no fechamento e na listagem.
+    @Test
+    void reportShowsTheDiscountsOfTheRegistersCompletedSales() {
+        Caixa c = registerOf(5, junior);
+        when(registers.findById(5)).thenReturn(Optional.of(c));
+        when(registers.descontos(List.of(5))).thenReturn(List.of(
+                new DescontosCaixa(5, new BigDecimal("12.50"), 3L)));
+
+        CaixaDTO caixa = service.relatorio(5).caixa();
+
+        assertEquals(new BigDecimal("12.50"), caixa.totalDescontos());
+        assertEquals(3L, caixa.quantidadeVendasComDesconto());
+    }
+
+    @Test
+    void registerWithoutDiscountsShowsZeroInTheReportAndClosing() {
+        when(registers.findById(5)).thenReturn(Optional.of(registerOf(5, junior)));
+        when(registers.descontos(any())).thenReturn(List.of());
+
+        assertEquals(BigDecimal.ZERO, service.relatorio(5).caixa().totalDescontos());
+        assertEquals(0L, service.relatorio(5).caixa().quantidadeVendasComDesconto());
+        assertEquals(DescontosCaixa.zero(6), service.descontos(6));
+    }
+
+    @Test
+    void listingFillsTheDiscountsOfThePageInOneQuery() {
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        when(queries.findRegistersBefore(anyInt(), anyInt(), any(), any(), any(), any()))
+                .thenReturn(List.of(registerOf(9, junior), registerOf(8, junior), registerOf(7, junior)));
+        when(registers.descontos(List.of(9, 8, 7))).thenReturn(List.of(
+                new DescontosCaixa(7, new BigDecimal("4.00"), 1L),
+                new DescontosCaixa(9, new BigDecimal("10.00"), 2L)));
+
+        List<CaixaDTO> rows = service.listar(null, 20, null, null, null, null).content();
+
+        verify(registers, times(1)).descontos(any());
+        assertEquals(new BigDecimal("10.00"), rows.get(0).totalDescontos());
+        assertEquals(2L, rows.get(0).quantidadeVendasComDesconto());
+        assertEquals(BigDecimal.ZERO, rows.get(1).totalDescontos());
+        assertEquals(0L, rows.get(1).quantidadeVendasComDesconto());
+        assertEquals(new BigDecimal("4.00"), rows.get(2).totalDescontos());
+    }
+
+    @Test
+    void openRegistersAndANewRegisterDoNotCarryDiscounts() {
+        CaixaDTO dto = CaixaDTO.de(registerOf(5, junior));
+
+        assertNull(dto.totalDescontos());
+        assertNull(dto.quantidadeVendasComDesconto());
+    }
+
     @Test
     void listingPaginatesWithACursorTiedToTheFilters() {
         loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
@@ -434,6 +486,7 @@ class CaixaServiceTest {
         verify(queries, times(2)).findRegistersBefore(0, 20, null, null, null, 3);
         assertStatus(HttpStatus.FORBIDDEN, () -> service.listar(null, 20, null, null, null, 4));
         verify(registers, never()).resumos(any());
+        verify(registers, never()).descontos(any());
     }
 
     @Test

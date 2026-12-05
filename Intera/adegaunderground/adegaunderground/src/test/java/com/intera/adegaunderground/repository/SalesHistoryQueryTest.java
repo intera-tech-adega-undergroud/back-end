@@ -69,6 +69,29 @@ class SalesHistoryQueryTest {
         }
     }
 
+    // D-J: descontos dos caixas em lote (projeção DescontosCaixa: Integer, BigDecimal, Long).
+    @Test
+    void registerDiscountsQueryCompiles() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session
+                    .createSelectionQuery(CaixaRepository.DESCONTOS_JPQL, DescontosCaixa.class)
+                    .setParameter("ids", java.util.List.of(5, 6)));
+        }
+    }
+
+    // D-K: histórico de preços (entidade HistoricoPrecoProduto mapeada na historico_preco_produto da 007).
+    @Test
+    void priceHistoryQueryCompiles() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session
+                    .createSelectionQuery(HistoricoPrecoRepository.HISTORICO_JPQL,
+                            com.intera.adegaunderground.dto.HistoricoPrecoDTO.class)
+                    .setParameter("idProduto", 7)
+                    .setParameter("start", LocalDateTime.of(2026, 9, 7, 0, 0))
+                    .setParameter("end", LocalDateTime.of(2026, 12, 6, 0, 0)));
+        }
+    }
+
     @Test
     void salesHistoryQueryAcceptsNullFilters() {
         try (Session session = sessionFactory.openSession()) {
