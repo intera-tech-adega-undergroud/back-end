@@ -41,6 +41,11 @@ public class Produto {
     @Schema(description = "Valor de compra do produto", example = "2.50")
     private Integer valorCompra;
 
+    /** URL (http/https) da imagem do produto; tbl_produto.imagem é VARCHAR(255) NULL (migration 010). */
+    @Column(name = "imagem", length = 255)
+    @Schema(description = "URL da imagem do produto (http/https)", example = "https://cdn.exemplo.com/heineken.png")
+    private String imagem;
+
     @Column(name = "custo_unitario", precision = 10, scale = 2)
     @Schema(description = "Custo unitário de compra (em reais, com centavos)", example = "2.50")
     private BigDecimal custoUnitario;
@@ -150,6 +155,9 @@ public class Produto {
     public void setProdutoPai(Produto produtoPai) {
         this.produtoPai = produtoPai;
     }
+
+    public String getImagem() { return imagem; }
+    public void setImagem(String imagem) { this.imagem = imagem; }
 
     public BigDecimal getCustoUnitario() { return custoUnitario; }
     public void setCustoUnitario(BigDecimal custoUnitario) { this.custoUnitario = custoUnitario; }

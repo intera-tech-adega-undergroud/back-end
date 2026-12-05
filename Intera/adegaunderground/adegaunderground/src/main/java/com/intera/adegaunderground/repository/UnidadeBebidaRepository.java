@@ -19,6 +19,10 @@ public interface UnidadeBebidaRepository extends JpaRepository<UnidadeBebida, In
     @Query("select u from UnidadeBebida u where u.idUnidadeBebida = :id")
     Optional<UnidadeBebida> findParaMovimentar(@Param("id") Integer id);
 
+    /** Id do produto da garrafa, sem carregar nem travar a garrafa (a saída trava o produto antes dela). */
+    @Query("select u.produto.idProduto from UnidadeBebida u where u.idUnidadeBebida = :id")
+    Optional<Integer> findIdProduto(@Param("id") Integer id);
+
     // Leituras com trava (SELECT ... FOR UPDATE): leem o dado mais recente já confirmado e impedem
     // que duas vendas simultâneas consumam o mesmo ml.
     @Lock(LockModeType.PESSIMISTIC_WRITE)

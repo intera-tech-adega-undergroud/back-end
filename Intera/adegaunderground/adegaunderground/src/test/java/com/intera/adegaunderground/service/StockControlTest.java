@@ -210,4 +210,83 @@ class StockControlTest {
         verify(em).refresh(dose, LockModeType.PESSIMISTIC_WRITE);
         verify(em).refresh(parent, LockModeType.PESSIMISTIC_WRITE);
     }
+
+    // ---- D-N: produto excluído não é vendido ----
+
+    private ComboRepository combos() {
+        return (ComboRepository) ReflectionTestUtils.getField(service, "comboRepository");
+    }
+
+    private void assertNothingWritten() {
+        EventoRepository events = (EventoRepository) ReflectionTestUtils.getField(service, "eventoRepository");
+        verify(events, never()).save(any());
+        verify(products, never()).save(any());
+        verifyNoInteractions(ledger);
+    }
+
+    @Test
+    void sellingADeletedProductIsABadRequestAndWritesNothing() {
+        Produto p = product(1, CategoriaBebida.BEBIDA_UNIDADE, 10, 0);
+        p.setAtivo(false);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":1}]")));
+
+        assertTrue(e.getMessage().startsWith("Produto excluído"), e.getMessage());
+        assertEquals(10, p.getQtdUnidade());
+        assertNothingWritten();
+    }
+
+    @Test
+    void productWithNullActiveFlagIsStillSold() {
+        Produto p = product(1, CategoriaBebida.BEBIDA_UNIDADE, 10, 0);
+        p.setAtivo(null);
+
+        service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":1}]"));
+
+        assertEquals(9, p.getQtdUnidade());
+    }
+
+    @Test
+    void comboWithADeletedComponentIsRejectedWithItsNameAndNoStockIsTaken() {
+        Produto combo = product(10, CategoriaBebida.COMBO, 0, 0);
+        combo.setNome("Combo Gelo");
+        Produto beer = product(1, CategoriaBebida.BEBIDA_UNIDADE, 10, 0);
+        Produto ice = product(2, CategoriaBebida.DIVERSOS, 10, 0);
+        ice.setNome("Gelo");
+        ice.setAtivo(false);
+        Combo c1 = new Combo();
+        c1.setProdutoPai(combo);
+        c1.setProdutoFilho(beer);
+        c1.setQuantidade(2);
+        Combo c2 = new Combo();
+        c2.setProdutoPai(combo);
+        c2.setProdutoFilho(ice);
+        c2.setQuantidade(1);
+        when(combos().findByProdutoPai(combo)).thenReturn(java.util.List.of(c1, c2));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.salvarVenda(sale("[{\"idProduto\":10,\"quantidade\":1}]")));
+
+        assertTrue(e.getMessage().contains("Combo Gelo"), e.getMessage());
+        assertTrue(e.getMessage().contains("\"Gelo\" (id 2)"), e.getMessage());
+        assertEquals(10, beer.getQtdUnidade());
+        assertEquals(10, ice.getQtdUnidade());
+        assertNothingWritten();
+    }
+
+    @Test
+    void comboWithAllComponentsActiveIsSold() {
+        Produto combo = product(10, CategoriaBebida.COMBO, 0, 0);
+        Produto beer = product(1, CategoriaBebida.BEBIDA_UNIDADE, 10, 0);
+        Combo c1 = new Combo();
+        c1.setProdutoPai(combo);
+        c1.setProdutoFilho(beer);
+        c1.setQuantidade(2);
+        when(combos().findByProdutoPai(combo)).thenReturn(java.util.List.of(c1));
+
+        service.salvarVenda(sale("[{\"idProduto\":10,\"quantidade\":1}]"));
+
+        assertEquals(8, beer.getQtdUnidade());
+    }
 }

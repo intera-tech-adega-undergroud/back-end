@@ -350,4 +350,195 @@ class ProductAndBottleRoutesTest {
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(unidadeBebidaService);
     }
+
+    // ---- D-N: listagens ocultam excluídos; reativação pelo PUT ----
+
+    private Produto stored(int id, boolean active) {
+        Produto p = new Produto();
+        p.setIdProduto(id);
+        p.setNome("Heineken");
+        p.setPreco(new BigDecimal("12.50"));
+        p.setAtivo(active);
+        p.setImagem("https://cdn.exemplo.com/heineken.png");
+        when(produtoRepository.findById(id)).thenReturn(Optional.of(p));
+        when(produtoRepository.save(any(Produto.class))).thenAnswer(i -> i.getArgument(0));
+        com.intera.adegaunderground.entity.Categoria c = new com.intera.adegaunderground.entity.Categoria();
+        c.setCategoria(com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE);
+        when(categoriaRepository.findByCategoria(com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE))
+                .thenReturn(c);
+        return p;
+    }
+
+    private static String productBody(String extra) {
+        return "{\"nome\":\"Heineken\",\"preco\":12.50,\"embalagem\":\"GARRAFA\",\"volumeMl\":600,"
+                + "\"qtdMinima\":2,\"qtdUnidade\":10,\"categoria\":\"BEBIDA_UNIDADE\"" + extra + "}";
+    }
+
+    private org.springframework.test.web.servlet.ResultActions put(String url, String auth, String body) throws Exception {
+        return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(url)
+                .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void productListHidesDeletedProductsUnlessAsked() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        Produto active = stored(1, true);
+        Produto deleted = stored(2, false);
+        when(produtoRepository.listar(false)).thenReturn(List.of(active));
+        when(produtoRepository.listar(true)).thenReturn(List.of(active, deleted));
+
+        mvc.perform(get("/produtos").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/produtos").param("incluirInativos", "true").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].ativo").value(false));
+        verify(produtoRepository, never()).findAll();
+    }
+
+    @Test
+    void pagedStockPassesTheInactiveFlag() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+
+        mvc.perform(get("/produtos/paginados").header("Authorization", viewer)).andExpect(status().isOk());
+        mvc.perform(get("/produtos/paginados").param("incluirInativos", "true").param("busca", "hei")
+                .header("Authorization", viewer)).andExpect(status().isOk());
+
+        verify(pagination).findStock(null, 5, "", false);
+        verify(pagination).findStock(null, 5, "hei", true);
+    }
+
+    @Test
+    void searchByNameHidesDeletedProductsUnlessAsked() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        Produto deleted = stored(2, false);
+        when(produtoRepository.buscarPorNome("Heineken", false)).thenReturn(List.of());
+        when(produtoRepository.buscarPorNome("Heineken", true)).thenReturn(List.of(deleted));
+
+        mvc.perform(get("/produtos/nome/Heineken").header("Authorization", viewer))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/produtos/nome/Heineken").param("incluirInativos", "true").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idProduto").value(2))
+                .andExpect(jsonPath("$.ativo").value(false));
+    }
+
+    @Test
+    void productByIdStillReturnsDeletedProductsWithTheImage() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        stored(2, false);
+
+        mvc.perform(get("/produtos/2").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ativo").value(false))
+                .andExpect(jsonPath("$.imagem").value("https://cdn.exemplo.com/heineken.png"));
+    }
+
+    @Test
+    void putWithActiveTrueReactivatesWithTheCreatePermission() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, false);
+
+        put("/produtos/2", editor, productBody(",\"ativo\":true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ativo").value(true));
+        org.junit.jupiter.api.Assertions.assertTrue(p.getAtivo());
+        verify(produtoRepository).save(p);
+    }
+
+    @Test
+    void putWithoutActiveKeepsTheCurrentState() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, false);
+
+        put("/produtos/2", editor, productBody("")).andExpect(status().isOk());
+        assertFalse(p.getAtivo());
+    }
+
+    @Test
+    void reactivationNeedsTheCreatePermission() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER, PermissaoCodigo.PRODUTOS_EXCLUIR);
+        stored(2, false);
+
+        put("/produtos/2", viewer, productBody(",\"ativo\":true")).andExpect(status().isForbidden());
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void deactivatingThroughPutNeedsTheDeletePermission() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        String manager = loginAs("junior@adega.com", PermissaoCodigo.PRODUTOS_CRIAR, PermissaoCodigo.PRODUTOS_EXCLUIR);
+        Produto p = stored(2, true);
+
+        put("/produtos/2", editor, productBody(",\"ativo\":false")).andExpect(status().isForbidden());
+        org.junit.jupiter.api.Assertions.assertTrue(p.getAtivo());
+        verify(produtoRepository, never()).save(any());
+
+        put("/produtos/2", manager, productBody(",\"ativo\":false")).andExpect(status().isOk());
+        assertFalse(p.getAtivo());
+    }
+
+    // ---- D-O: imagem (URL http/https, até 255) ----
+
+    @Test
+    void putSetsTheImageAndReturnsIt() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, true);
+
+        put("/produtos/2", editor, productBody(",\"imagem\":\"  http://img.adega.com/a.jpg \""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imagem").value("http://img.adega.com/a.jpg"));
+        org.junit.jupiter.api.Assertions.assertEquals("http://img.adega.com/a.jpg", p.getImagem());
+    }
+
+    @Test
+    void putWithAnEmptyImageRemovesItAndWithoutTheFieldKeepsIt() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, true);
+
+        put("/produtos/2", editor, productBody("")).andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals("https://cdn.exemplo.com/heineken.png", p.getImagem());
+
+        put("/produtos/2", editor, productBody(",\"imagem\":\"\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imagem").value(nullValue()));
+        org.junit.jupiter.api.Assertions.assertNull(p.getImagem());
+    }
+
+    @Test
+    void invalidImagesAreRejected() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, true);
+
+        for (String image : new String[]{
+                "ftp://img.adega.com/a.jpg",
+                "javascript:alert(1)",
+                "data:image/png;base64,AAAA",
+                "img.adega.com/a.jpg",
+                "/imagens/a.jpg",
+                "https://img adega.com/a.jpg",
+                "https://",
+                "https://img.adega.com/" + "a".repeat(240)}) {
+            put("/produtos/2", editor, productBody(",\"imagem\":\"" + image + "\""))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(post("/produtos").header("Authorization", editor)
+                            .contentType(MediaType.APPLICATION_JSON).content(productBody(",\"imagem\":\"" + image + "\"")))
+                    .andExpect(status().isBadRequest());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals("https://cdn.exemplo.com/heineken.png", p.getImagem());
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void createAcceptsTheImageAndIgnoresActive() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        stored(2, true);
+
+        mvc.perform(post("/produtos").header("Authorization", editor).contentType(MediaType.APPLICATION_JSON)
+                        .content(productBody(",\"imagem\":\"https://img.adega.com/a.png\",\"ativo\":false")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.imagem").value("https://img.adega.com/a.png"))
+                .andExpect(jsonPath("$.ativo").value(true));
+    }
 }

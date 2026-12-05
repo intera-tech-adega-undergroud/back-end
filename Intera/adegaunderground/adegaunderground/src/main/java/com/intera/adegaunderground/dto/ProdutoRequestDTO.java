@@ -13,6 +13,10 @@ public record ProdutoRequestDTO(
         @NotNull @PositiveOrZero Integer volumeMl,
         @NotNull @PositiveOrZero Integer qtdMinima,
         @NotNull Integer qtdUnidade,
-        @NotNull CategoriaBebida categoria
+        @NotNull CategoriaBebida categoria,
+        /** URL http/https da imagem (até 255, tamanho de tbl_produto.imagem). Ausente = mantém; "" = remove. */
+        @Size(max = 255) String imagem,
+        /** Só no PUT: true reativa (produtos_criar); false exclui (exige produtos_excluir). Ausente = mantém. */
+        Boolean ativo
 ) {
 }

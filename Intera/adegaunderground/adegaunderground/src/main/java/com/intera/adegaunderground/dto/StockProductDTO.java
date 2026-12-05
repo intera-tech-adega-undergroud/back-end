@@ -14,7 +14,8 @@ public record StockProductDTO(
         Integer qtdMinimo,
         Integer qtdUnidade,
         Integer valorCompra,
-        CategoryDTO categoria
+        CategoryDTO categoria,
+        String imagem
 ) {
 
     public record CategoryDTO(
@@ -45,7 +46,8 @@ public record StockProductDTO(
                         categoria.getCategoria() == null
                                 ? null
                                 : categoria.getCategoria().name()
-                )
+                ),
+                produto.getImagem()
         );
     }
 }

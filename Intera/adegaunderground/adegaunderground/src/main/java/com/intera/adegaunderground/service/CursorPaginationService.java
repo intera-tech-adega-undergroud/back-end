@@ -38,7 +38,8 @@ public class CursorPaginationService {
     public CursorPage<StockProductDTO> findStock(
             String cursor,
             int limit,
-            String search
+            String search,
+            boolean incluirInativos
     ) {
         validateLimit(limit);
 
@@ -46,11 +47,11 @@ public class CursorPaginationService {
                 ? ""
                 : search.trim().toLowerCase(Locale.ROOT);
 
-        String scope = CursorCodec.scope("stock|" + normalized);
+        String scope = CursorCodec.scope("stock|" + incluirInativos + "|" + normalized);
         int after = CursorCodec.decode(cursor, scope);
 
         List<StockProductDTO> rows = queries
-                .findStockAfter(after, limit, normalized)
+                .findStockAfter(after, limit, normalized, incluirInativos)
                 .stream()
                 .map(StockProductDTO::from)
                 .toList();

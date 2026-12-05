@@ -24,6 +24,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -46,9 +48,10 @@ public class ProdutoController {
     @Autowired
     private HistoricoPrecoService historicoPrecoService;
 
+    /** Por padrão oculta os excluídos (D-N); incluirInativos=true é para as telas de cadastro. */
     @GetMapping
-    public ResponseEntity<List<Produto>> listarProdutos() {
-        return ResponseEntity.ok(produtoRepository.findAll());
+    public ResponseEntity<List<Produto>> listarProdutos(@RequestParam(defaultValue = "false") boolean incluirInativos) {
+        return ResponseEntity.ok(produtoRepository.listar(incluirInativos));
     }
 
     @GetMapping("/{id}")
@@ -58,10 +61,12 @@ public class ProdutoController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    /** Nome exato; oculta excluídos salvo incluirInativos=true (aí o ativo tem preferência sobre o excluído). */
     @GetMapping("/nome/{nome}")
-    public ResponseEntity<?> listaPorNome(@PathVariable String nome) {
-        return produtoRepository.findByNomeIgnoreCase(nome)
-                .map(produto -> ResponseEntity.ok(produto))
+    public ResponseEntity<?> listaPorNome(@PathVariable String nome,
+                                          @RequestParam(defaultValue = "false") boolean incluirInativos) {
+        return produtoRepository.buscarPorNome(nome, incluirInativos).stream().findFirst()
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
@@ -69,10 +74,11 @@ public class ProdutoController {
     public ResponseEntity<CursorPage<StockProductDTO>> listStockPage(
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "5") int limit,
-            @RequestParam(defaultValue = "") String busca
+            @RequestParam(defaultValue = "") String busca,
+            @RequestParam(defaultValue = "false") boolean incluirInativos
     ) {
         return ResponseEntity.ok(
-                pagination.findStock(cursor, limit, busca)
+                pagination.findStock(cursor, limit, busca, incluirInativos)
         );
     }
 
@@ -82,6 +88,8 @@ public class ProdutoController {
         return produtoRepository.findById(id)
                 .map(produtoExistente -> {
                     Categoria categoria = findCategory(produto);
+                    String imagem = produto.imagem() == null ? null : validarImagem(produto.imagem());
+                    aplicarAtivo(produtoExistente, produto.ativo());
                     produtoExistente.setNome(produto.nome());
                     if (produtoExistente.getPreco() == null
                             || produtoExistente.getPreco().compareTo(produto.preco()) != 0) {
@@ -95,6 +103,9 @@ public class ProdutoController {
                     produtoExistente.setVolumeMl(produto.volumeMl());
                     produtoExistente.setEmbalagem(produto.embalagem());
                     produtoExistente.setCategoria(categoria);
+                    if (produto.imagem() != null) {
+                        produtoExistente.setImagem(imagem);
+                    }
 
                     Produto atualizado = produtoRepository.save(produtoExistente);
                     return ResponseEntity.ok(atualizado);
@@ -106,6 +117,7 @@ public class ProdutoController {
     public ResponseEntity<?> cadastrar(@Valid @RequestBody ProdutoRequestDTO produto) {
 
         Categoria categoria = findCategory(produto);
+        String imagem = produto.imagem() == null ? null : validarImagem(produto.imagem());
 
         Produto novoProduto = new Produto();
 
@@ -117,6 +129,7 @@ public class ProdutoController {
         novoProduto.setQtdUnidade(produto.qtdUnidade());
         novoProduto.setQtdMinimo(produto.qtdMinima());
         novoProduto.setVolumeMl(produto.volumeMl());
+        novoProduto.setImagem(imagem);
 
         Produto novoProdutoResposta = produtoRepository.save(novoProduto);
         return ResponseEntity.status(201).body(novoProdutoResposta);
@@ -184,6 +197,49 @@ public class ProdutoController {
             throw new IllegalArgumentException("Produtos fracionados e drinks precisam de volume maior que zero.");
         }
         return categoria;
+    }
+
+    /**
+     * D-N: true reativa (a rota PUT já exige produtos_criar); false exclui, o que pede produtos_excluir como o
+     * DELETE. Ausente ou igual ao atual, nada muda.
+     */
+    private void aplicarAtivo(Produto produto, Boolean ativo) {
+        boolean ativoAtual = !Boolean.FALSE.equals(produto.getAtivo());
+        if (ativo == null || ativo == ativoAtual) {
+            return;
+        }
+        if (!ativo && !UsuarioLogado.temPermissao(PermissaoCodigo.PRODUTOS_EXCLUIR)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para excluir produtos");
+        }
+        produto.setAtivo(ativo);
+    }
+
+    /**
+     * D-O: imagem é uma URL absoluta http/https (até 255, o tamanho de tbl_produto.imagem; o @Size do DTO barra
+     * antes). Vazia ou só espaços = sem imagem (null). Qualquer outra coisa = 400.
+     */
+    static String validarImagem(String imagem) {
+        String valor = imagem.trim();
+        if (valor.isEmpty()) {
+            return null;
+        }
+        String erro = "Imagem inválida: informe uma URL http ou https (até 255 caracteres) ou deixe vazio.";
+        if (valor.length() > 255) {
+            throw new IllegalArgumentException(erro);
+        }
+        URI uri;
+        try {
+            uri = new URI(valor);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException(erro);
+        }
+        String esquema = uri.getScheme();
+        if (esquema == null
+                || !(esquema.equalsIgnoreCase("http") || esquema.equalsIgnoreCase("https"))
+                || uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException(erro);
+        }
+        return valor;
     }
 
     /** Id do funcionário autenticado (o JWT guarda o e-mail), ou null se não houver. */

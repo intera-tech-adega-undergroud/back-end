@@ -7,8 +7,10 @@ import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.MovimentoVolume;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.entity.StatusBebida;
+import com.intera.adegaunderground.entity.TipoMovimentoEstoque;
 import com.intera.adegaunderground.entity.TipoMovimentoVolume;
 import com.intera.adegaunderground.entity.UnidadeBebida;
+import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
 import com.intera.adegaunderground.repository.MovimentoVolumeRepository;
 import com.intera.adegaunderground.repository.ProdutoRepository;
@@ -40,38 +42,55 @@ public class UnidadeBebidaService {
     private final MovimentacaoEstoqueService movimentacaoEstoqueService;
     private final ProdutoRepository produtoRepository;
     private final FuncionarioRepository funcionarioRepository;
+    private final EstoqueNotifier estoqueNotifier;
 
     public UnidadeBebidaService(UnidadeBebidaRepository unidadeBebidaRepository,
                                 MovimentoVolumeRepository movimentoVolumeRepository,
                                 MovimentacaoEstoqueService movimentacaoEstoqueService,
                                 ProdutoRepository produtoRepository,
-                                FuncionarioRepository funcionarioRepository) {
+                                FuncionarioRepository funcionarioRepository,
+                                EstoqueNotifier estoqueNotifier) {
         this.unidadeBebidaRepository = unidadeBebidaRepository;
         this.movimentoVolumeRepository = movimentoVolumeRepository;
         this.movimentacaoEstoqueService = movimentacaoEstoqueService;
         this.produtoRepository = produtoRepository;
         this.funcionarioRepository = funcionarioRepository;
+        this.estoqueNotifier = estoqueNotifier;
     }
 
     /**
-     * Amostra ou perda de ml de uma garrafa aberta. Trava a garrafa (espera vendas de dose em andamento nela),
-     * recusa saída maior que o ml atual (409) e grava o movimento com ml_delta negativo. Se a garrafa zerar,
-     * passa a ESGOTADA.
+     * Amostra ou perda de ml (D-H). Garrafa ABERTO: baixa o ml. Garrafa FECHADO (D-M): abre como a venda faz
+     * (ABERTURA no livro de ml, -1 unidade do produto como ABERTURA_GARRAFA) e depois registra a saída.
+     * ESGOTADA = 409. Saída maior que o ml da garrafa = 409 sem abrir nada (tudo na mesma transação).
+     * Travas na ordem da venda: produto e depois garrafa, para não dar deadlock com venda de dose que abre garrafa.
+     * Se a garrafa zerar, passa a ESGOTADA.
      */
     @Transactional
     public MovimentoVolumeDTO registrarSaida(Integer idUnidade, SaidaVolumeRequestDTO dto) {
+        Produto produto = unidadeBebidaRepository.findIdProduto(idUnidade)
+                .flatMap(produtoRepository::findParaMovimentar)
+                .orElse(null);
         UnidadeBebida unidade = travar(idUnidade);
         Funcionario ator = usuarioLogado();
-        if (unidade.getStatus() != StatusBebida.ABERTO) {
+
+        boolean lacrada = unidade.getStatus() == StatusBebida.FECHADO;
+        if (!lacrada && unidade.getStatus() != StatusBebida.ABERTO) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Só é possível registrar amostra ou perda em garrafa aberta (esta está "
+                    "Só é possível registrar amostra ou perda em garrafa aberta ou lacrada (esta está "
                             + (unidade.getStatus() == null ? "sem status" : unidade.getStatus().name()) + ").");
         }
-        int mlAntes = unidade.getMlAtual() == null ? 0 : unidade.getMlAtual();
+        // Lacrada sem mlAtual usa o mlInicial (é o volume com que a garrafa abre).
+        int mlAntes = unidade.getMlAtual() != null ? unidade.getMlAtual()
+                : lacrada && unidade.getMlInicial() != null ? unidade.getMlInicial() : 0;
         if (dto.ml() > mlAntes) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "A saída de " + dto.ml() + " ml é maior que o volume da garrafa (" + mlAntes + " ml).");
         }
+        if (lacrada) {
+            exigirProdutoDaGarrafa(unidade, produto);
+            abrirGarrafa(unidade, produto, mlAntes, ator);
+        }
+
         unidade.setMlAtual(mlAntes - dto.ml());
         if (unidade.getMlAtual() == 0) {
             unidade.setStatus(StatusBebida.ESGOTADA);
@@ -81,6 +100,48 @@ public class UnidadeBebidaService {
         MovimentoVolume m = movimentacaoEstoqueService.registrarVolume(unidade, dto.tipo().movimento(), -dto.ml(),
                 mlAntes, null, null, ator.getIdFuncionario(), dto.motivo().trim());
         return MovimentoVolumeDTO.de(m, ator.getNomeUsuario());
+    }
+
+    /**
+     * A garrafa lacrada precisa de produto com saldo cadastrado, e ele tem de ser o produto já travado (se o
+     * PUT trocou o produto da garrafa entre a leitura e a trava, 409 para tentar de novo). Validado antes de gravar.
+     */
+    private void exigirProdutoDaGarrafa(UnidadeBebida unidade, Produto travado) {
+        Integer idDaGarrafa = unidade.getProduto() == null ? null : unidade.getProduto().getIdProduto();
+        if (idDaGarrafa == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A garrafa lacrada não tem produto vinculado; não é possível abri-la.");
+        }
+        if (travado == null || !idDaGarrafa.equals(travado.getIdProduto())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A garrafa mudou de produto durante a operação. Tente novamente.");
+        }
+        if (travado.getQtdUnidade() == null) {
+            throw new IllegalArgumentException("Produto sem quantidade de estoque cadastrada.");
+        }
+    }
+
+    /**
+     * Mesma abertura da venda (EventoService.abrirGarrafa): garrafa ABERTO, -1 unidade do produto
+     * (ABERTURA_GARRAFA, estoque negativo permitido), ABERTURA com delta 0 no livro de ml e verificação do
+     * estoque mínimo. Sem venda, os movimentos levam o usuário logado e id_evento nulo.
+     */
+    private void abrirGarrafa(UnidadeBebida unidade, Produto produto, int mlAtual, Funcionario ator) {
+        unidade.setStatus(StatusBebida.ABERTO);
+        unidade.setAbertaEm(LocalDateTime.now());
+        unidade.setMlAtual(mlAtual);
+        unidadeBebidaRepository.save(unidade);
+
+        int saldoAnterior = produto.getQtdUnidade();
+        produto.setQtdUnidade(Math.subtractExact(saldoAnterior, 1));
+        produtoRepository.save(produto);
+        movimentacaoEstoqueService.registrarEstoque(produto, TipoMovimentoEstoque.ABERTURA_GARRAFA,
+                -1, saldoAnterior, null, ator.getIdFuncionario());
+        movimentacaoEstoqueService.registrarVolume(unidade, TipoMovimentoVolume.ABERTURA, 0,
+                mlAtual, null, null, ator.getIdFuncionario());
+        if (produto.getQtdMinimo() != null && produto.getQtdUnidade() <= produto.getQtdMinimo()) {
+            estoqueNotifier.notificarObservers(produto);
+        }
     }
 
     /** Movimentos de ml da garrafa, do mais recente para o mais antigo. 404 se a garrafa não existe. */

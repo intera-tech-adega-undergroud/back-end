@@ -299,6 +299,8 @@ public class EventoService {
         for (Map.Entry<Integer, Integer> entry : quantities.entrySet()) {
             Produto produto = produtos.get(entry.getKey());
             validateStockProduct(produto);
+            // D-N: lido depois da trava, antes de gravar qualquer coisa (nada é baixado se falhar).
+            exigirProdutoAtivo(produto);
             subtotal = subtotal.add(produto.getPreco().multiply(BigDecimal.valueOf(entry.getValue())));
         }
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
@@ -592,6 +594,31 @@ public class EventoService {
         if (produto.getPreco() == null || produto.getQtdUnidade() == null || produto.getQtdMinimo() == null) {
             throw new IllegalArgumentException("Produto com preço ou dados de estoque incompletos: " + produto.getIdProduto());
         }
+    }
+
+    /**
+     * D-N: produto excluído (ativo=false) não é vendido (400). No combo, cada componente também precisa estar
+     * ativo. ativo nulo conta como ativo (a coluna tem DEFAULT 1).
+     */
+    private void exigirProdutoAtivo(Produto produto) {
+        if (Boolean.FALSE.equals(produto.getAtivo())) {
+            throw new IllegalArgumentException("Produto excluído: " + descrever(produto)
+                    + " não pode ser vendido. Reative-o no cadastro para vender.");
+        }
+        if (produto.getCategoria().getCategoria() == CategoriaBebida.COMBO) {
+            for (Combo combo : comboRepository.findByProdutoPai(produto)) {
+                Produto componente = combo.getProdutoFilho();
+                if (componente != null && Boolean.FALSE.equals(componente.getAtivo())) {
+                    throw new IllegalArgumentException("Produto excluído no combo " + descrever(produto)
+                            + ": o componente " + descrever(componente)
+                            + " foi excluído. Reative o componente ou ajuste o combo antes de vender.");
+                }
+            }
+        }
+    }
+
+    private static String descrever(Produto produto) {
+        return "\"" + produto.getNome() + "\" (id " + produto.getIdProduto() + ")";
     }
 
     /** Dados da venda em andamento, usados só para rastrear as movimentações nos livros. */

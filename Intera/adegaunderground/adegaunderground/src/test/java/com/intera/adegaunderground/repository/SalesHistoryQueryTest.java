@@ -105,4 +105,20 @@ class SalesHistoryQueryTest {
                     .setParameter("idCaixa", null));
         }
     }
+
+    // D-N: filtros de inativos das listagens de produto compilados contra o mapeamento.
+    @Test
+    void productListingQueriesCompileWithTheInactiveFilter() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session.createSelectionQuery(CursorQueryRepository.STOCK_JPQL,
+                            com.intera.adegaunderground.entity.Produto.class)
+                    .setParameter("after", 0).setParameter("search", "hei").setParameter("incluirInativos", false));
+            assertDoesNotThrow(() -> session.createSelectionQuery(ProdutoRepository.LISTAGEM_JPQL,
+                            com.intera.adegaunderground.entity.Produto.class)
+                    .setParameter("incluirInativos", true));
+            assertDoesNotThrow(() -> session.createSelectionQuery(ProdutoRepository.BUSCA_NOME_JPQL,
+                            com.intera.adegaunderground.entity.Produto.class)
+                    .setParameter("nome", "Heineken").setParameter("incluirInativos", false));
+        }
+    }
 }

@@ -58,24 +58,30 @@ public class CursorQueryRepository {
         this.entityManager = entityManager;
     }
 
+    /** Estoque paginado (pública para o teste que a compila contra o mapeamento). */
+    public static final String STOCK_JPQL = """
+            SELECT p
+            FROM Produto p
+            LEFT JOIN FETCH p.categoria
+            WHERE p.idProduto > :after
+              AND (
+                :search = ''
+                OR LOCATE(:search, LOWER(p.nome)) > 0
+              )
+              AND (:incluirInativos = true OR p.ativo IS NULL OR p.ativo = true)
+            ORDER BY p.idProduto ASC
+            """;
+
     public List<Produto> findStockAfter(
             int after,
             int limit,
-            String search
+            String search,
+            boolean incluirInativos
     ) {
-        return entityManager.createQuery("""
-                SELECT p
-                FROM Produto p
-                LEFT JOIN FETCH p.categoria
-                WHERE p.idProduto > :after
-                  AND (
-                    :search = ''
-                    OR LOCATE(:search, LOWER(p.nome)) > 0
-                  )
-                ORDER BY p.idProduto ASC
-                """, Produto.class)
+        return entityManager.createQuery(STOCK_JPQL, Produto.class)
                 .setParameter("after", after)
                 .setParameter("search", search)
+                .setParameter("incluirInativos", incluirInativos)
                 .setMaxResults(limit + 1)
                 .getResultList();
     }

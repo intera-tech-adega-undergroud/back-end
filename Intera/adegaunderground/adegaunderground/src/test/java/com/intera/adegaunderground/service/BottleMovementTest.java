@@ -6,9 +6,11 @@ import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.MovimentoVolume;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.entity.StatusBebida;
+import com.intera.adegaunderground.entity.TipoMovimentoEstoque;
 import com.intera.adegaunderground.entity.TipoMovimentoVolume;
 import com.intera.adegaunderground.entity.TipoSaidaVolume;
 import com.intera.adegaunderground.entity.UnidadeBebida;
+import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
 import com.intera.adegaunderground.repository.MovimentoVolumeRepository;
 import com.intera.adegaunderground.repository.ProdutoRepository;
@@ -16,6 +18,7 @@ import com.intera.adegaunderground.repository.UnidadeBebidaRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -41,6 +44,7 @@ class BottleMovementTest {
     private MovimentacaoEstoqueService ledger;
     private ProdutoRepository products;
     private FuncionarioRepository employees;
+    private EstoqueNotifier notifier;
     private UnidadeBebidaService service;
     private Funcionario joao;
 
@@ -51,7 +55,8 @@ class BottleMovementTest {
         ledger = mock(MovimentacaoEstoqueService.class);
         products = mock(ProdutoRepository.class);
         employees = mock(FuncionarioRepository.class);
-        service = new UnidadeBebidaService(bottles, volume, ledger, products, employees);
+        notifier = mock(EstoqueNotifier.class);
+        service = new UnidadeBebidaService(bottles, volume, ledger, products, employees, notifier);
         joao = new Funcionario();
         joao.setIdFuncionario(4);
         joao.setNomeUsuario("João Victor");
@@ -82,6 +87,10 @@ class BottleMovementTest {
     private UnidadeBebida bottle(int id, int mlInicial, int mlAtual, StatusBebida status) {
         Produto p = new Produto();
         p.setIdProduto(20);
+        p.setQtdUnidade(5);
+        p.setQtdMinimo(2);
+        when(bottles.findIdProduto(id)).thenReturn(Optional.of(20));
+        when(products.findParaMovimentar(20)).thenReturn(Optional.of(p));
         UnidadeBebida u = new UnidadeBebida();
         u.setIdUnidadeBebida(id);
         u.setMlInicial(mlInicial);
@@ -148,20 +157,150 @@ class BottleMovementTest {
     }
 
     @Test
-    void sealedOrEmptyBottlesDoNotAcceptExits() {
-        bottle(5, 1000, 1000, StatusBebida.FECHADO);
+    void emptyBottlesDoNotAcceptExits() {
         bottle(6, 1000, 0, StatusBebida.ESGOTADA);
 
-        for (int id : new int[]{5, 6}) {
-            ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                    () -> service.registrarSaida(id, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 10, "x")));
-            assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
-        }
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.registrarSaida(6, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 10, "x")));
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        verifyNoInteractions(ledger);
+        verify(products, never()).save(any());
+    }
+
+    // ---- D-M: saída em garrafa lacrada abre a garrafa como a venda ----
+
+    @Test
+    void exitOnASealedBottleOpensItTakesOneUnitAndThenRecordsTheExit() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+        Produto p = u.getProduto();
+
+        MovimentoVolumeDTO m = service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.PERDA, 30, "quebrou o lacre"));
+
+        assertEquals(StatusBebida.ABERTO, u.getStatus());
+        assertNotNull(u.getAbertaEm());
+        assertEquals(970, u.getMlAtual());
+        assertEquals(4, p.getQtdUnidade());
+        InOrder order = inOrder(products, bottles, ledger);
+        order.verify(products).findParaMovimentar(20);
+        order.verify(bottles).findParaMovimentar(5);
+        order.verify(ledger).registrarEstoque(p, TipoMovimentoEstoque.ABERTURA_GARRAFA, -1, 5, null, 4);
+        order.verify(ledger).registrarVolume(u, TipoMovimentoVolume.ABERTURA, 0, 1000, null, null, 4);
+        order.verify(ledger).registrarVolume(u, TipoMovimentoVolume.PERDA, -30, 1000, null, null, 4, "quebrou o lacre");
+        verify(products).save(p);
+        assertEquals("PERDA", m.tipo());
+        assertEquals(970, m.mlPosterior());
+        verifyNoInteractions(notifier); // 4 unidades, acima do mínimo 2
+    }
+
+    @Test
+    void openingASealedBottleThatLeavesTheProductAtTheMinimumNotifiesTheObservers() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+        u.getProduto().setQtdUnidade(3);
+
+        service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 10, "degustação"));
+
+        assertEquals(2, u.getProduto().getQtdUnidade());
+        verify(notifier).notificarObservers(u.getProduto());
+    }
+
+    @Test
+    void openingIsAllowedEvenWithoutUnitsInStockBecauseNegativeStockIsAllowed() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+        u.getProduto().setQtdUnidade(0);
+
+        service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 10, "degustação"));
+
+        assertEquals(-1, u.getProduto().getQtdUnidade());
+        verify(ledger).registrarEstoque(u.getProduto(), TipoMovimentoEstoque.ABERTURA_GARRAFA, -1, 0, null, 4);
+    }
+
+    @Test
+    void exitOfTheWholeSealedBottleOpensAndExhaustsIt() {
+        UnidadeBebida u = bottle(5, 750, 750, StatusBebida.FECHADO);
+
+        service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.PERDA, 750, "garrafa quebrou"));
+
+        assertEquals(0, u.getMlAtual());
+        assertEquals(StatusBebida.ESGOTADA, u.getStatus());
+        assertNotNull(u.getEsgotadaEm());
+        assertEquals(4, u.getProduto().getQtdUnidade());
+        verify(ledger).registrarVolume(u, TipoMovimentoVolume.ABERTURA, 0, 750, null, null, 4);
+    }
+
+    @Test
+    void sealedBottleWithoutCurrentVolumeUsesTheInitialOne() {
+        UnidadeBebida u = bottle(5, 1000, 0, StatusBebida.FECHADO);
+        u.setMlAtual(null);
+
+        service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 100, "x"));
+
+        assertEquals(900, u.getMlAtual());
+        verify(ledger).registrarVolume(u, TipoMovimentoVolume.ABERTURA, 0, 1000, null, null, 4);
+    }
+
+    @Test
+    void exitAboveTheSealedBottleVolumeIsAConflictAndDoesNotOpenIt() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.PERDA, 1001, "x")));
+
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        assertEquals(StatusBebida.FECHADO, u.getStatus());
+        assertNull(u.getAbertaEm());
+        assertEquals(1000, u.getMlAtual());
+        assertEquals(5, u.getProduto().getQtdUnidade());
+        verify(bottles, never()).save(any());
+        verify(products, never()).save(any());
+        verifyNoInteractions(ledger, notifier);
+    }
+
+    @Test
+    void sealedBottleWithoutProductCannotBeOpened() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+        u.setProduto(null);
+        when(bottles.findIdProduto(5)).thenReturn(Optional.empty());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.PERDA, 10, "x")));
+
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        assertEquals(StatusBebida.FECHADO, u.getStatus());
         verifyNoInteractions(ledger);
     }
 
     @Test
+    void sealedBottleWhoseProductChangedAfterTheProductLockIsAConflict() {
+        UnidadeBebida u = bottle(5, 1000, 1000, StatusBebida.FECHADO);
+        Produto other = new Produto();
+        other.setIdProduto(21);
+        u.setProduto(other); // o PUT trocou o produto entre a leitura do id e a trava da garrafa
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.registrarSaida(5, new SaidaVolumeRequestDTO(TipoSaidaVolume.PERDA, 10, "x")));
+
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        verify(bottles, never()).save(any());
+        verifyNoInteractions(ledger);
+    }
+
+    @Test
+    void exitOnAnOpenBottleAlsoLocksTheProductFirstAndDoesNotTouchItsStock() {
+        UnidadeBebida u = bottle(1, 1000, 900, StatusBebida.ABERTO);
+
+        service.registrarSaida(1, new SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 30, "x"));
+
+        InOrder order = inOrder(products, bottles);
+        order.verify(products).findParaMovimentar(20);
+        order.verify(bottles).findParaMovimentar(1);
+        assertEquals(5, u.getProduto().getQtdUnidade());
+        verify(products, never()).save(any());
+        verify(ledger, never()).registrarEstoque(any(), any(), anyInt(), anyInt(), any(), any());
+    }
+
+    @Test
     void exitOnAnUnknownBottleIsNotFound() {
+        when(bottles.findIdProduto(99)).thenReturn(Optional.empty());
         when(bottles.findParaMovimentar(99)).thenReturn(Optional.empty());
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
