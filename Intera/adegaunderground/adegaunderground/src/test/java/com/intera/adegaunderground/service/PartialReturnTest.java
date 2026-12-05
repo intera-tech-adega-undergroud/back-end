@@ -267,6 +267,13 @@ class PartialReturnTest {
         when(events.findParaCancelar(11)).thenReturn(Optional.empty());
         assertStatus(HttpStatus.NOT_FOUND, () -> service.registrar(11, ok));
 
+        // D-T: devolução não toca recebimento de fiado.
+        Evento receipt = new Evento();
+        receipt.setIdEvento(12);
+        receipt.setTipo(com.intera.adegaunderground.entity.TipoEvento.RECEBIMENTO);
+        when(events.findParaCancelar(12)).thenReturn(Optional.of(receipt));
+        assertStatus(HttpStatus.NOT_FOUND, () -> service.registrar(12, ok));
+
         assertThrows(IllegalArgumentException.class,
                 () -> service.registrar(10, request("CHEQUE", "10.00", item(7, 1, "10.00", false))));
         nothingWasWritten();

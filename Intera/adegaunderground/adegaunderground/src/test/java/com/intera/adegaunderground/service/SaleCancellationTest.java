@@ -297,5 +297,14 @@ class SaleCancellationTest {
 
         assertStatus(HttpStatus.NOT_FOUND, () -> service.cancelarTotal(99, new CancelarVendaDTO("x", 5)));
         assertStatus(HttpStatus.NOT_FOUND, () -> service.cancelarTotal(11, new CancelarVendaDTO("x", 5)));
+
+        // D-T: recebimento de fiado não é venda; o cancelamento não o toca.
+        Evento receipt = new Evento();
+        receipt.setIdEvento(12);
+        receipt.setTipo(TipoEvento.RECEBIMENTO);
+        when(events.findParaCancelar(12)).thenReturn(Optional.of(receipt));
+        assertStatus(HttpStatus.NOT_FOUND, () -> service.cancelarTotal(12, new CancelarVendaDTO("x", 5)));
+        verifyNoInteractions(ledgerWriter);
+        org.junit.jupiter.api.Assertions.assertEquals(StatusVenda.CONCLUIDA, receipt.getStatus());
     }
 }

@@ -245,28 +245,6 @@ public class EventoService {
     }
 
     @Transactional
-    public void registrarPagamentoFiado(PagamentoFiadoDTO dto) {
-        if (dto.idCliente() == null || dto.valorPagamento() == null || dto.valorPagamento().signum() <= 0) {
-            throw new IllegalArgumentException("Informe cliente e valor de pagamento maior que zero.");
-        }
-        Cliente cliente = clienteRepository.findById(dto.idCliente())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Cliente não encontrado"));
-
-        BigDecimal saldoAtual = cliente.getSaldoDevedor() != null ? cliente.getSaldoDevedor() : BigDecimal.ZERO;
-        BigDecimal valorPagamento = dto.valorPagamento();
-        if (valorPagamento.compareTo(saldoAtual) > 0) throw new IllegalArgumentException("Valor de pagamento maior que a dívida");
-        BigDecimal novoSaldo = saldoAtual.subtract(valorPagamento);
-        cliente.setSaldoDevedor(novoSaldo.signum() <= 0 ? BigDecimal.ZERO : novoSaldo);
-
-        clienteRepository.save(cliente);
-
-        System.out.println("Pagamento fiado registrado");
-        System.out.println("Cliente: " + cliente.getNome());
-        System.out.println("Valor pago: " + valorPagamento);
-        System.out.println("Forma de pagamento: " + dto.formaPagamento());
-    }
-
-    @Transactional
     public Evento salvarVenda(VendaDTO dto) {
         Map<Integer, Integer> quantities = aggregateItems(dto);
 
@@ -554,7 +532,8 @@ public class EventoService {
         return texto.length() > 45 ? texto.substring(0, 45) : texto;
     }
 
-    private String codigoDaFormaLegada(String forma) {
+    /** Código da forma a partir do texto antigo ("Dinheiro", "Cartão de Crédito"...); null se não reconhecer. */
+    static String codigoDaFormaLegada(String forma) {
         if (forma == null) {
             return null;
         }

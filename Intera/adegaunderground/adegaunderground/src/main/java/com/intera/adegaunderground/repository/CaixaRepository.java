@@ -49,6 +49,11 @@ public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
     @Query("select c from Caixa c join fetch c.responsavel where c.status = :status order by c.abertoEm")
     List<Caixa> findPorStatus(@Param("status") StatusCaixa status);
 
+    /** Caixas abertos de um responsável (a abertura só deixa um por funcionário). */
+    @Query("select c.idCaixa from Caixa c where c.responsavel.idFuncionario = :idFuncionario"
+            + " and c.status = com.intera.adegaunderground.entity.StatusCaixa.ABERTO order by c.idCaixa desc")
+    List<Integer> idsAbertosDoResponsavel(@Param("idFuncionario") Integer idFuncionario);
+
     boolean existsByResponsavelIdFuncionarioAndStatus(Integer idFuncionario, StatusCaixa status);
 
     // Fórmula única do esperado, definida na view do banco (migration 006).

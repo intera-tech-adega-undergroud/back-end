@@ -2,6 +2,8 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.dto.FiadoDTO;
 import com.intera.adegaunderground.dto.PagamentoFiadoDTO;
+import com.intera.adegaunderground.dto.RecebimentoFiadoDTO;
+import com.intera.adegaunderground.service.RecebimentoFiadoService;
 import com.intera.adegaunderground.service.EventoService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -23,6 +25,9 @@ public class FiadoController {
 
     @Autowired
     private CursorPaginationService pagination;
+
+    @Autowired
+    private RecebimentoFiadoService recebimentoFiadoService;
 
     @GetMapping("/paginados")
     public ResponseEntity<CreditPageDTO> listCreditPage(
@@ -66,9 +71,9 @@ public class FiadoController {
         return ResponseEntity.ok(eventoService.buscarFiadosPorPeriodo(dataInicio, dataFim));
     }
 
+    /** D-T: grava o recebimento (evento RECEBIMENTO no caixa) e devolve o recebimento com o saldo atualizado. */
     @PostMapping("/pagamento")
-    public ResponseEntity<Void> pagarFiado(@Valid @RequestBody PagamentoFiadoDTO dto) {
-        eventoService.registrarPagamentoFiado(dto);
-        return ResponseEntity.ok().build();
+    public ResponseEntity<RecebimentoFiadoDTO> pagarFiado(@Valid @RequestBody PagamentoFiadoDTO dto) {
+        return ResponseEntity.status(201).body(recebimentoFiadoService.registrar(dto));
     }
 }

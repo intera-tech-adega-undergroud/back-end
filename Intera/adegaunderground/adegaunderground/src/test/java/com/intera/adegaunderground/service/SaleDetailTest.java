@@ -131,6 +131,11 @@ class SaleDetailTest {
 
         assertEquals(HttpStatus.NOT_FOUND,
                 assertThrows(ResponseStatusException.class, () -> service.detalhar(12)).getStatusCode());
+
+        // D-T: o recebimento de fiado também não aparece como venda.
+        sale(13, TipoEvento.RECEBIMENTO);
+        assertEquals(HttpStatus.NOT_FOUND,
+                assertThrows(ResponseStatusException.class, () -> service.detalhar(13)).getStatusCode());
     }
 
     @Test
