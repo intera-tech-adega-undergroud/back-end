@@ -46,7 +46,7 @@ class SalesHistoryTest {
 
     private static VendaHistoricoLinha row(int id, StatusVenda status, String total, String legacyPayment) {
         return new VendaHistoricoLinha(id, LocalDateTime.of(2026, 12, 3, 20, 0).plusMinutes(id), status,
-                4, "João Victor", 5, new BigDecimal(total), legacyPayment, false);
+                4, "João Victor", 5, new BigDecimal(total), BigDecimal.ZERO, legacyPayment, false);
     }
 
     private static EventoPagamento payment(int idSale, String description) {
@@ -139,6 +139,21 @@ class SalesHistoryTest {
     }
 
     @Test
+    void eachRowCarriesTheDiscountRecordedOnTheSale() {
+        VendaHistoricoLinha discounted = new VendaHistoricoLinha(35, LocalDateTime.of(2026, 12, 3, 21, 0),
+                StatusVenda.CONCLUIDA, 4, "João Victor", 5, new BigDecimal("45.00"), new BigDecimal("5.00"),
+                null, false);
+        when(queries.findSalesBefore(anyInt(), anyInt(), any(), any(), any(), any(), any())).thenReturn(List.of(
+                discounted, row(34, StatusVenda.CONCLUIDA, "20.00", null)));
+
+        List<VendaHistoricoDTO> rows = service.listarHistorico(null, 20, null, null, null, null, null).content();
+
+        assertEquals(new BigDecimal("5.00"), rows.get(0).descontoValor());
+        assertEquals(new BigDecimal("45.00"), rows.get(0).total());
+        assertEquals(BigDecimal.ZERO, rows.get(1).descontoValor());
+    }
+
+    @Test
     void cancelledSalesAreListedAndIdentifiedByTheStatus() {
         when(queries.findSalesBefore(anyInt(), anyInt(), any(), any(), any(), any(), any())).thenReturn(List.of(
                 row(33, StatusVenda.CANCELADA, "15.00", null),
@@ -153,9 +168,9 @@ class SalesHistoryTest {
     @Test
     void legacySaleWithoutRecordedPaymentsShowsTheOldPaymentText() {
         VendaHistoricoLinha legacy = new VendaHistoricoLinha(3, LocalDateTime.of(2025, 5, 1, 18, 0),
-                StatusVenda.CONCLUIDA, 2, "Antigo", null, new BigDecimal("12.00"), "Cartão", true);
+                StatusVenda.CONCLUIDA, 2, "Antigo", null, new BigDecimal("12.00"), BigDecimal.ZERO, "Cartão", true);
         VendaHistoricoLinha legacyWithoutText = new VendaHistoricoLinha(2, LocalDateTime.of(2025, 5, 1, 17, 0),
-                StatusVenda.CONCLUIDA, 2, "Antigo", null, new BigDecimal("9.00"), null, true);
+                StatusVenda.CONCLUIDA, 2, "Antigo", null, new BigDecimal("9.00"), BigDecimal.ZERO, null, true);
         when(queries.findSalesBefore(anyInt(), anyInt(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(legacy, legacyWithoutText));
 

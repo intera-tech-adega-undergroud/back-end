@@ -23,6 +23,7 @@ public class CursorQueryRepository {
                 f.nomeUsuario,
                 e.idCaixa,
                 e.total,
+                e.descontoValor,
                 e.formaPagamento,
                 e.valoresEstimados
             )

@@ -9,6 +9,7 @@ import java.util.List;
 /**
  * Detalhamento de uma venda, com a divisão do pagamento. {@code formaPagamento} é o texto legado
  * (ex.: "DINHEIRO + PIX"); a divisão real fica em {@code pagamentos}, vazia nas vendas antigas.
+ * {@code idFuncionarioDesconto}/{@code funcionarioDesconto}: quem concedeu o desconto; nulos em venda sem desconto.
  */
 public record VendaDetalheDTO(
         Integer id,
@@ -25,6 +26,8 @@ public record VendaDetalheDTO(
         String descontoTipo,
         BigDecimal descontoPercentual,
         BigDecimal descontoValor,
+        Integer idFuncionarioDesconto,
+        String funcionarioDesconto,
         BigDecimal total,
         Boolean valoresEstimados,
         LocalDateTime canceladoEm,
@@ -50,6 +53,8 @@ public record VendaDetalheDTO(
                 e.getDescontoTipo() == null ? null : e.getDescontoTipo().name(),
                 e.getDescontoPercentual(),
                 e.getDescontoValor(),
+                e.getFuncionarioDesconto() == null ? null : e.getFuncionarioDesconto().getIdFuncionario(),
+                e.getFuncionarioDesconto() == null ? null : e.getFuncionarioDesconto().getNomeUsuario(),
                 e.getTotal(),
                 e.getValoresEstimados(),
                 e.getCanceladoEm(),

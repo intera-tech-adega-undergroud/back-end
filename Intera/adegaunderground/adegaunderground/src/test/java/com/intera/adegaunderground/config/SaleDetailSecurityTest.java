@@ -25,10 +25,24 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import com.intera.adegaunderground.dto.CursorPage;
+import com.intera.adegaunderground.dto.VendaDetalheDTO;
+import com.intera.adegaunderground.dto.VendaHistoricoDTO;
+import com.intera.adegaunderground.entity.DescontoTipo;
+import com.intera.adegaunderground.entity.Evento;
+import com.intera.adegaunderground.entity.StatusVenda;
+import com.intera.adegaunderground.entity.TipoEvento;
+
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -134,6 +148,88 @@ class SaleDetailSecurityTest {
                 .andExpect(status().isOk());
         verify(vendaConsultaService).listarHistorico("abc", 10, 42,
                 LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), 4, 5);
+    }
+
+    // Contrato: os campos novos de desconto entram sem tirar nem renomear os anteriores.
+    @Test
+    void saleDetailShowsWhoGrantedTheDiscountAndKeepsTheOldFields() throws Exception {
+        loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        Funcionario seller = new Funcionario();
+        seller.setIdFuncionario(4);
+        seller.setNomeUsuario("João Victor");
+        Funcionario manager = new Funcionario();
+        manager.setIdFuncionario(2);
+        manager.setNomeUsuario("Junior");
+        Evento sale = new Evento();
+        sale.setIdEvento(5);
+        sale.setTipo(TipoEvento.VENDA);
+        sale.setStatus(StatusVenda.CONCLUIDA);
+        sale.setFuncionario(seller);
+        sale.setSubtotal(new BigDecimal("55.00"));
+        sale.setDescontoTipo(DescontoTipo.PERCENTUAL);
+        sale.setDescontoPercentual(new BigDecimal("10.00"));
+        sale.setDescontoValor(new BigDecimal("5.50"));
+        sale.setFuncionarioDesconto(manager);
+        sale.setTotal(new BigDecimal("49.50"));
+        when(vendaConsultaService.detalhar(5)).thenReturn(VendaDetalheDTO.de(sale, List.of(), List.of()));
+
+        mvc.perform(get("/eventos/5").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idFuncionarioDesconto").value(2))
+                .andExpect(jsonPath("$.funcionarioDesconto").value("Junior"))
+                .andExpect(jsonPath("$.descontoTipo").value("PERCENTUAL"))
+                .andExpect(jsonPath("$.descontoPercentual").value(10.00))
+                .andExpect(jsonPath("$.descontoValor").value(5.50))
+                .andExpect(jsonPath("$.subtotal").value(55.00))
+                .andExpect(jsonPath("$.total").value(49.50))
+                .andExpect(jsonPath("$.idResponsavel").value(4))
+                .andExpect(jsonPath("$.responsavel").value("João Victor"))
+                .andExpect(jsonPath("$.status").value("CONCLUIDA"))
+                .andExpect(jsonPath("$.idFuncionarioCancelamento").hasJsonPath())
+                .andExpect(jsonPath("$.funcionarioCancelamento").hasJsonPath())
+                .andExpect(jsonPath("$.itens").isArray())
+                .andExpect(jsonPath("$.pagamentos").isArray());
+    }
+
+    @Test
+    void saleDetailWithoutDiscountSendsTheGrantorAsNull() throws Exception {
+        loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        Funcionario seller = new Funcionario();
+        seller.setIdFuncionario(4);
+        Evento sale = new Evento();
+        sale.setIdEvento(6);
+        sale.setTipo(TipoEvento.VENDA);
+        sale.setFuncionario(seller);
+        when(vendaConsultaService.detalhar(6)).thenReturn(VendaDetalheDTO.de(sale, List.of(), List.of()));
+
+        mvc.perform(get("/eventos/6").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idFuncionarioDesconto").value(nullValue()))
+                .andExpect(jsonPath("$.funcionarioDesconto").value(nullValue()))
+                .andExpect(jsonPath("$.descontoValor").value(0));
+    }
+
+    @Test
+    void salesHistoryRowCarriesTheDiscountAndKeepsTheOldFields() throws Exception {
+        loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        VendaHistoricoDTO row = new VendaHistoricoDTO(35, LocalDateTime.of(2026, 12, 3, 21, 0), "CONCLUIDA",
+                4, "João Victor", 5, new BigDecimal("45.00"), new BigDecimal("5.00"), "Dinheiro + Pix", false);
+        when(vendaConsultaService.listarHistorico(null, 20, null, null, null, null, null))
+                .thenReturn(new CursorPage<>(List.of(row), null, false, 20));
+
+        mvc.perform(get("/eventos/vendas/paginados").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].descontoValor").value(5.00))
+                .andExpect(jsonPath("$.content[0].id").value(35))
+                .andExpect(jsonPath("$.content[0].dataHora").value("2026-12-03T21:00:00"))
+                .andExpect(jsonPath("$.content[0].status").value("CONCLUIDA"))
+                .andExpect(jsonPath("$.content[0].idResponsavel").value(4))
+                .andExpect(jsonPath("$.content[0].responsavel").value("João Victor"))
+                .andExpect(jsonPath("$.content[0].idCaixa").value(5))
+                .andExpect(jsonPath("$.content[0].total").value(45.00))
+                .andExpect(jsonPath("$.content[0].formaPagamento").value("Dinheiro + Pix"))
+                .andExpect(jsonPath("$.content[0].valoresEstimados").value(false))
+                .andExpect(jsonPath("$.hasNext").value(false));
     }
 
     @Test

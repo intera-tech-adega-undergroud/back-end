@@ -80,7 +80,7 @@ public class VendaConsultaService {
         Map<Integer, String> formas = resumirPagamentos(linhas.stream().limit(limit).map(VendaHistoricoLinha::id).toList());
         List<VendaHistoricoDTO> rows = linhas.stream()
                 .map(l -> new VendaHistoricoDTO(l.id(), l.dataHora(), l.status().name(), l.idResponsavel(),
-                        l.responsavel(), l.idCaixa(), l.total(),
+                        l.responsavel(), l.idCaixa(), l.total(), l.descontoValor(),
                         formas.getOrDefault(l.id(), l.formaPagamentoLegado()), l.valoresEstimados()))
                 .toList();
         return CursorPage.from(rows, limit, scope, VendaHistoricoDTO::id);

@@ -91,6 +91,41 @@ class SaleDetailTest {
     }
 
     @Test
+    void detailShowsWhoGrantedTheDiscount() {
+        Evento e = sale(13, TipoEvento.VENDA);
+        Funcionario manager = new Funcionario();
+        manager.setIdFuncionario(2);
+        manager.setNomeUsuario("Junior");
+        e.setSubtotal(new BigDecimal("55.00"));
+        e.setDescontoTipo(DescontoTipo.VALOR);
+        e.setDescontoValor(new BigDecimal("5.00"));
+        e.setFuncionarioDesconto(manager);
+        when(items.findItensDaVenda(13)).thenReturn(List.of());
+        when(payments.findDivisaoDaVenda(13)).thenReturn(List.of());
+
+        VendaDetalheDTO detail = service.detalhar(13);
+
+        assertEquals(2, detail.idFuncionarioDesconto());
+        assertEquals("Junior", detail.funcionarioDesconto());
+        assertEquals(new BigDecimal("5.00"), detail.descontoValor());
+        assertEquals("VALOR", detail.descontoTipo());
+        assertEquals(4, detail.idResponsavel());
+    }
+
+    @Test
+    void saleWithoutDiscountHasNoGrantor() {
+        sale(14, TipoEvento.VENDA);
+        when(items.findItensDaVenda(14)).thenReturn(List.of());
+        when(payments.findDivisaoDaVenda(14)).thenReturn(List.of());
+
+        VendaDetalheDTO detail = service.detalhar(14);
+
+        assertNull(detail.idFuncionarioDesconto());
+        assertNull(detail.funcionarioDesconto());
+        assertEquals(BigDecimal.ZERO, detail.descontoValor());
+    }
+
+    @Test
     void eventThatIsNotASaleIsNotFound() {
         sale(12, TipoEvento.PERDA);
 

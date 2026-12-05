@@ -18,6 +18,7 @@ public record VendaHistoricoLinha(
         String responsavel,
         Integer idCaixa,
         BigDecimal total,
+        BigDecimal descontoValor,
         String formaPagamentoLegado,
         Boolean valoresEstimados
 ) {
