@@ -246,4 +246,58 @@ class DashboardControllerTest {
         mvc.perform(get(MAIS_VENDIDOS).header("Authorization", auth).param("escopo", "CAIXA").param("idCaixa", "6"))
                 .andExpect(status().isForbidden());
     }
+
+    // ---- Ranking por vendedor ----
+
+    private static final String RANKING = "/eventos/dashboard/ranking-vendedores";
+
+    @Test
+    void sellerRankingNeedsSalesHistory() throws Exception {
+        mvc.perform(get(RANKING)).andExpect(status().isUnauthorized());
+        mvc.perform(get(RANKING).header("Authorization",
+                        loginAs("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.CAIXA_ABRIR_FECHAR)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(dashboardService);
+    }
+
+    @Test
+    void sellerRankingPassesTheParametersAndReturnsTheContract() throws Exception {
+        when(dashboardService.rankingVendedores(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), null, null, 5,
+                "QUANTIDADE")).thenReturn(new com.intera.adegaunderground.dto.RankingVendedoresDashboardDTO(
+                new EscopoDashboardDTO("LOJA", null), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4),
+                "QUANTIDADE", 5, List.of(new com.intera.adegaunderground.dto.VendedorRankingDTO(7, "Maria", false, 2,
+                new BigDecimal("300.00"), new BigDecimal("100.00"), new BigDecimal("200.00")))));
+
+        mvc.perform(get(RANKING).header("Authorization", loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO))
+                        .param("dataInicio", "2026-12-01").param("dataFim", "2026-12-04")
+                        .param("limite", "5").param("ordem", "QUANTIDADE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.escopo.tipo").value("LOJA"))
+                .andExpect(jsonPath("$.dataInicio").value("2026-12-01"))
+                .andExpect(jsonPath("$.dataFim").value("2026-12-04"))
+                .andExpect(jsonPath("$.ordem").value("QUANTIDADE"))
+                .andExpect(jsonPath("$.limite").value(5))
+                .andExpect(jsonPath("$.vendedores[0].idFuncionario").value(7))
+                .andExpect(jsonPath("$.vendedores[0].nome").value("Maria"))
+                .andExpect(jsonPath("$.vendedores[0].ativo").value(false))
+                .andExpect(jsonPath("$.vendedores[0].quantidadeVendas").value(2))
+                .andExpect(jsonPath("$.vendedores[0].faturamentoBruto").value(300.00))
+                .andExpect(jsonPath("$.vendedores[0].devolucoes").value(100.00))
+                .andExpect(jsonPath("$.vendedores[0].faturamentoLiquido").value(200.00));
+    }
+
+    @Test
+    void sellerRankingErrors() throws Exception {
+        String auth = loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        when(dashboardService.rankingVendedores(null, null, "CAIXA", 5, null, null))
+                .thenThrow(new IllegalArgumentException("O ranking por vendedor só existe no escopo LOJA (sem idCaixa)."));
+        mvc.perform(get(RANKING).header("Authorization", auth).param("escopo", "CAIXA").param("idCaixa", "5"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(RANKING).header("Authorization", auth).param("limite", "abc"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(RANKING).header("Authorization", auth).param("dataInicio", "01/12/2026"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(RANKING).header("Authorization", auth)).andExpect(status().isOk());
+        verify(dashboardService).rankingVendedores(null, null, null, null, null, null);
+    }
 }

@@ -389,4 +389,84 @@ class DashboardServiceTest {
         assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
         verify(queries, never()).maisVendidos(any(), any(), eq(6), anyInt());
     }
+
+    // ---- Ranking por vendedor ----
+
+    private static Object[] sellerSales(int id, String name, boolean active, long count, String gross) {
+        return new Object[]{id, name, active, count, new BigDecimal(gross)};
+    }
+
+    private static Object[] sellerReturns(int id, String name, boolean active, String value) {
+        return new Object[]{id, name, active, new BigDecimal(value)};
+    }
+
+    @Test
+    void sellerRankingIsNetOfReturnsAndKeepsDeactivatedEmployees() {
+        when(queries.vendasPorVendedor(DAY_START, NEXT_DAY)).thenReturn(List.of(
+                sellerSales(4, "João Victor", true, 10, "500.00"),
+                sellerSales(3, "Junior", true, 4, "450.00"),
+                sellerSales(7, "Maria", false, 2, "300.00")));
+        when(queries.devolucoesPorVendedor(DAY_START, NEXT_DAY)).thenReturn(List.of(
+                sellerReturns(7, "Maria", false, "100.00"),
+                sellerReturns(8, "Pedro", true, "20.00")));   // só devolução no período
+
+        var r = service.rankingVendedores(null, null, null, null, null, null);
+
+        assertEquals("LOJA", r.escopo().tipo());
+        assertNull(r.escopo().idCaixa());
+        assertEquals(LocalDate.of(2026, 12, 4), r.dataInicio());
+        assertEquals("FATURAMENTO", r.ordem());
+        assertEquals(10, r.limite());
+        assertEquals(List.of(4, 3, 7, 8), r.vendedores().stream().map(v -> v.idFuncionario()).toList());
+        var maria = r.vendedores().get(2);
+        assertFalse(maria.ativo());
+        assertEquals(2, maria.quantidadeVendas());
+        assertEquals(new BigDecimal("300.00"), maria.faturamentoBruto());
+        assertEquals(new BigDecimal("100.00"), maria.devolucoes());
+        assertEquals(new BigDecimal("200.00"), maria.faturamentoLiquido());
+        var pedro = r.vendedores().get(3);
+        assertEquals(0, pedro.quantidadeVendas());
+        assertEquals(new BigDecimal("-20.00"), pedro.faturamentoLiquido());
+        assertTrue(r.vendedores().get(0).ativo());
+        assertEquals(0, BigDecimal.ZERO.compareTo(r.vendedores().get(0).devolucoes()));
+    }
+
+    @Test
+    void sellerRankingByQuantityAndLimit() {
+        when(queries.vendasPorVendedor(LocalDateTime.of(2026, 12, 1, 0, 0), NEXT_DAY)).thenReturn(List.of(
+                sellerSales(4, "João Victor", true, 10, "500.00"),
+                sellerSales(3, "Junior", true, 4, "450.00"),
+                sellerSales(5, "Ana", true, 10, "600.00")));
+        when(queries.devolucoesPorVendedor(any(), any())).thenReturn(List.of());
+
+        var r = service.rankingVendedores(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), "loja", null, 2,
+                "quantidade");
+
+        assertEquals("QUANTIDADE", r.ordem());
+        assertEquals(2, r.limite());
+        // Empate em quantidade: desempata pelo faturamento líquido.
+        assertEquals(List.of(5, 4), r.vendedores().stream().map(v -> v.idFuncionario()).toList());
+    }
+
+    @Test
+    void sellerRankingErrors() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, "CAIXA", 5, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, null, 5, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, "OUTRO", null, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, null, null, 0, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, null, null, 51, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(null, null, null, null, null, "NOME"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(LocalDate.of(2026, 12, 1), null, null, null, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.rankingVendedores(LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 1), null, null, null, null));
+        verifyNoInteractions(registers);
+        verify(queries, never()).vendasPorVendedor(any(), any());
+    }
 }

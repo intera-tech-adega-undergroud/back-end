@@ -110,4 +110,15 @@ class DashboardQueryTest {
     void topProductsQueryCompilesForStoreAndRegister() {
         compiles(DashboardQueryRepository.TOP_PRODUCTS_JPQL, Object[].class);
     }
+
+    @Test
+    void sellerRankingQueriesCompile() {
+        compiles(DashboardQueryRepository.SELLER_SALES_JPQL, Object[].class);
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session.createSelectionQuery(DashboardQueryRepository.SELLER_RETURNS_JPQL,
+                            Object[].class)
+                    .setParameter("start", LocalDateTime.of(2026, 12, 1, 0, 0))
+                    .setParameter("end", LocalDateTime.of(2026, 12, 2, 0, 0)));
+        }
+    }
 }

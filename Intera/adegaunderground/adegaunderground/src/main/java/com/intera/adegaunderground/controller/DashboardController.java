@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.dto.MaisVendidosDashboardDTO;
+import com.intera.adegaunderground.dto.RankingVendedoresDashboardDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
 import com.intera.adegaunderground.service.DashboardService;
@@ -45,6 +46,18 @@ public class DashboardController {
             @RequestParam(required = false) Integer idCaixa,
             @RequestParam(required = false) Integer limite) {
         return dashboardService.maisVendidos(dataInicio, dataFim, escopo, idCaixa, limite);
+    }
+
+    /** Ranking por vendedor, só escopo LOJA; limite 1..50 (padrão 10); ordem FATURAMENTO (padrão) ou QUANTIDADE. */
+    @GetMapping("/ranking-vendedores")
+    public RankingVendedoresDashboardDTO rankingVendedores(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim,
+            @RequestParam(required = false) String escopo,
+            @RequestParam(required = false) Integer idCaixa,
+            @RequestParam(required = false) Integer limite,
+            @RequestParam(required = false) String ordem) {
+        return dashboardService.rankingVendedores(dataInicio, dataFim, escopo, idCaixa, limite, ordem);
     }
 
     @GetMapping("/reposicao")

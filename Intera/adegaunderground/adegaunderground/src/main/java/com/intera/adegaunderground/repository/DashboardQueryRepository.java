@@ -93,6 +93,24 @@ public class DashboardQueryRepository {
             + " GROUP BY p.idProduto, p.nome, c.categoria"
             + " ORDER BY qtd DESC, valor DESC, LOWER(p.nome) ASC, p.idProduto ASC";
 
+    /**
+     * Ranking por vendedor (só loja): vendas CONCLUIDAS do período agrupadas pelo funcionário da venda.
+     * [idFuncionario, nomeUsuario, ativo, quantidade de vendas, faturamento bruto]. Usa idx_evento_tipo_status_data.
+     */
+    public static final String SELLER_SALES_JPQL = "SELECT f.idFuncionario, f.nomeUsuario, f.ativo, COUNT(e),"
+            + " COALESCE(SUM(e.total), 0) FROM Evento e JOIN e.funcionario f WHERE " + VENDAS_VALIDAS
+            + " GROUP BY f.idFuncionario, f.nomeUsuario, f.ativo";
+
+    /**
+     * Devoluções parciais do período (pela data DA DEVOLUÇÃO, como no resumo), atribuídas ao funcionário que fez a
+     * venda devolvida. [idFuncionario, nomeUsuario, ativo, valor]. Usa idx_devolucao_criado e a PK do evento.
+     */
+    public static final String SELLER_RETURNS_JPQL = "SELECT f.idFuncionario, f.nomeUsuario, f.ativo,"
+            + " COALESCE(SUM(d.valorTotal), 0)"
+            + " FROM Devolucao d JOIN Evento e ON e.idEvento = d.idEvento JOIN e.funcionario f"
+            + " WHERE d.criadoEm >= :start AND d.criadoEm < :end"
+            + " GROUP BY f.idFuncionario, f.nomeUsuario, f.ativo";
+
     public static final String RESTOCK_JPQL = """
             SELECT p
             FROM Produto p
@@ -164,6 +182,20 @@ public class DashboardQueryRepository {
         return entityManager.createQuery(TOP_PRODUCTS_JPQL, Object[].class)
                 .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
                 .setMaxResults(limite)
+                .getResultList();
+    }
+
+    /** Linhas de SELLER_SALES_JPQL (loja inteira). */
+    public List<Object[]> vendasPorVendedor(LocalDateTime start, LocalDateTime end) {
+        return entityManager.createQuery(SELLER_SALES_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", null)
+                .getResultList();
+    }
+
+    /** Linhas de SELLER_RETURNS_JPQL (loja inteira). */
+    public List<Object[]> devolucoesPorVendedor(LocalDateTime start, LocalDateTime end) {
+        return entityManager.createQuery(SELLER_RETURNS_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end)
                 .getResultList();
     }
 

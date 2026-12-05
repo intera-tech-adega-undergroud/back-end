@@ -4,6 +4,8 @@ import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EscopoDashboardDTO;
 import com.intera.adegaunderground.dto.MaisVendidosDashboardDTO;
 import com.intera.adegaunderground.dto.ProdutoMaisVendidoDTO;
+import com.intera.adegaunderground.dto.RankingVendedoresDashboardDTO;
+import com.intera.adegaunderground.dto.VendedorRankingDTO;
 import com.intera.adegaunderground.dto.PontoSerieDashboardDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
@@ -129,6 +131,64 @@ public class DashboardService {
         return new ProdutoMaisVendidoDTO((Integer) r[0], (String) r[1],
                 r[2] == null ? null : ((CategoriaBebida) r[2]).name(),
                 r[3] == null ? 0 : ((Number) r[3]).longValue(), valor(r[4]));
+    }
+
+    public static final int LIMITE_RANKING_PADRAO = 10;
+    public static final int LIMITE_RANKING_MAXIMO = 50;
+
+    /**
+     * Ranking por vendedor (item 12, desejável). Só escopo LOJA: escopo CAIXA ou idCaixa dão 400 (no caixa há um
+     * responsável só). Mesmo período e validação do resumo; só vendas CONCLUIDAS, atribuídas ao funcionário da venda.
+     * Devoluções pela data da devolução (como no resumo), atribuídas ao vendedor da venda devolvida; por isso um
+     * vendedor pode aparecer com 0 vendas e devolução no período. Ordem: FATURAMENTO (líquido, padrão) ou
+     * QUANTIDADE (de vendas), desempate pela outra métrica, nome e id. Funcionário desativado continua (ativo=false).
+     */
+    public RankingVendedoresDashboardDTO rankingVendedores(LocalDate dataInicio, LocalDate dataFim, String escopo,
+                                                           Integer idCaixa, Integer limite, String ordem) {
+        String tipo = escopo == null || escopo.isBlank() ? EscopoDashboardDTO.LOJA : escopo.trim().toUpperCase(Locale.ROOT);
+        if (!EscopoDashboardDTO.LOJA.equals(tipo) || idCaixa != null) {
+            throw new IllegalArgumentException("O ranking por vendedor só existe no escopo LOJA (sem idCaixa).");
+        }
+        int aplicadoLimite = limite == null ? LIMITE_RANKING_PADRAO : limite;
+        if (aplicadoLimite < 1 || aplicadoLimite > LIMITE_RANKING_MAXIMO) {
+            throw new IllegalArgumentException("O limite deve estar entre 1 e " + LIMITE_RANKING_MAXIMO + ".");
+        }
+        String aplicadaOrdem = ordem == null || ordem.isBlank() ? RankingVendedoresDashboardDTO.FATURAMENTO
+                : ordem.trim().toUpperCase(Locale.ROOT);
+        Comparator<VendedorRankingDTO> porFaturamento = Comparator.comparing(VendedorRankingDTO::faturamentoLiquido);
+        Comparator<VendedorRankingDTO> porQuantidade = Comparator.comparingLong(VendedorRankingDTO::quantidadeVendas);
+        Comparator<VendedorRankingDTO> criterio = switch (aplicadaOrdem) {
+            case RankingVendedoresDashboardDTO.FATURAMENTO -> porFaturamento.reversed().thenComparing(porQuantidade.reversed());
+            case RankingVendedoresDashboardDTO.QUANTIDADE -> porQuantidade.reversed().thenComparing(porFaturamento.reversed());
+            default -> throw new IllegalArgumentException("Ordem deve ser FATURAMENTO ou QUANTIDADE.");
+        };
+        Periodo periodo = periodo(dataInicio, dataFim);
+        LocalDateTime start = periodo.inicio().atStartOfDay();
+        LocalDateTime end = periodo.fim().plusDays(1).atStartOfDay();
+
+        Map<Integer, Object[]> linhas = new HashMap<>();   // id -> [nome, ativo, quantidade, bruto, devolucoes]
+        for (Object[] r : queries.vendasPorVendedor(start, end)) {
+            linhas.put((Integer) r[0], new Object[]{r[1], r[2], ((Number) r[3]).longValue(), valor(r[4]), BigDecimal.ZERO});
+        }
+        for (Object[] r : queries.devolucoesPorVendedor(start, end)) {
+            Object[] l = linhas.computeIfAbsent((Integer) r[0], id -> new Object[]{r[1], r[2], 0L, BigDecimal.ZERO, BigDecimal.ZERO});
+            l[4] = ((BigDecimal) l[4]).add(valor(r[3]));
+        }
+        List<VendedorRankingDTO> vendedores = linhas.entrySet().stream()
+                .map(en -> {
+                    Object[] l = en.getValue();
+                    BigDecimal bruto = (BigDecimal) l[3];
+                    BigDecimal devolvido = (BigDecimal) l[4];
+                    return new VendedorRankingDTO(en.getKey(), (String) l[0], !Boolean.FALSE.equals(l[1]),
+                            (Long) l[2], bruto, devolvido, bruto.subtract(devolvido));
+                })
+                .sorted(criterio
+                        .thenComparing(VendedorRankingDTO::nome, Comparator.nullsLast(String::compareToIgnoreCase))
+                        .thenComparing(VendedorRankingDTO::idFuncionario))
+                .limit(aplicadoLimite)
+                .toList();
+        return new RankingVendedoresDashboardDTO(new EscopoDashboardDTO(EscopoDashboardDTO.LOJA, null),
+                periodo.inicio(), periodo.fim(), aplicadaOrdem, aplicadoLimite, vendedores);
     }
 
     private record Periodo(LocalDate inicio, LocalDate fim) {
