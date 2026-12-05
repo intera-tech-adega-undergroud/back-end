@@ -324,4 +324,52 @@ class SaleDetailSecurityTest {
                 .andExpect(status().isBadRequest());
         verify(cancelamentoVendaService, never()).cancelarTotal(any(), any());
     }
+
+    // D-Q: os itens do detalhe trazem o preço cheio, o desconto da promoção e a promoção (campos novos).
+    @Test
+    void saleDetailItemsCarryThePromotion() throws Exception {
+        loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        Funcionario seller = new Funcionario();
+        seller.setIdFuncionario(4);
+        Evento sale = new Evento();
+        sale.setIdEvento(7);
+        sale.setTipo(TipoEvento.VENDA);
+        sale.setStatus(StatusVenda.CONCLUIDA);
+        sale.setFuncionario(seller);
+        com.intera.adegaunderground.entity.Produto beer = new com.intera.adegaunderground.entity.Produto();
+        beer.setIdProduto(1);
+        beer.setNome("Cerveja");
+        com.intera.adegaunderground.entity.Promocao promo = new com.intera.adegaunderground.entity.Promocao();
+        promo.setIdPromocao(40);
+        promo.setNome("Semana da cerveja");
+        com.intera.adegaunderground.entity.ItemEvento withPromo = new com.intera.adegaunderground.entity.ItemEvento();
+        withPromo.setProduto(beer);
+        withPromo.setQuantidade(3);
+        withPromo.setPrecoCheio(new BigDecimal("9.99"));
+        withPromo.setPrecoUnitario(new BigDecimal("8.99"));
+        withPromo.setSubtotalItem(new BigDecimal("26.97"));
+        withPromo.setDescontoPromocao(new BigDecimal("3.00"));
+        withPromo.setPromocao(promo);
+        // Item antigo (antes da 018): sem preço cheio; o detalhe repete o unitário e desconto 0.
+        com.intera.adegaunderground.entity.ItemEvento old = new com.intera.adegaunderground.entity.ItemEvento();
+        old.setProduto(beer);
+        old.setQuantidade(1);
+        old.setPrecoUnitario(new BigDecimal("9.50"));
+        old.setSubtotalItem(new BigDecimal("9.50"));
+        when(vendaConsultaService.detalhar(7)).thenReturn(VendaDetalheDTO.de(sale, List.of(
+                com.intera.adegaunderground.dto.ItemVendaDetalheDTO.de(withPromo),
+                com.intera.adegaunderground.dto.ItemVendaDetalheDTO.de(old)), List.of()));
+
+        mvc.perform(get("/eventos/7").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.itens[0].precoUnitario").value(8.99))
+                .andExpect(jsonPath("$.itens[0].subtotal").value(26.97))
+                .andExpect(jsonPath("$.itens[0].precoCheio").value(9.99))
+                .andExpect(jsonPath("$.itens[0].descontoPromocao").value(3.00))
+                .andExpect(jsonPath("$.itens[0].idPromocao").value(40))
+                .andExpect(jsonPath("$.itens[0].promocao").value("Semana da cerveja"))
+                .andExpect(jsonPath("$.itens[1].precoCheio").value(9.50))
+                .andExpect(jsonPath("$.itens[1].descontoPromocao").value(0))
+                .andExpect(jsonPath("$.itens[1].idPromocao").value(org.hamcrest.Matchers.nullValue()));
+    }
 }

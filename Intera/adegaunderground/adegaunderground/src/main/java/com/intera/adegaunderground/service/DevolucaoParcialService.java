@@ -1,5 +1,7 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.entity.EventoComboItem;
+import com.intera.adegaunderground.repository.EventoComboItemRepository;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.DevolucaoParcialRequestDTO;
 import com.intera.adegaunderground.dto.ItemDevolucaoRequestDTO;
@@ -58,6 +60,7 @@ public class DevolucaoParcialService {
     private final MovimentacaoEstoqueService movimentacaoEstoqueService;
     private final CaixaService caixaService;
     private final EntityManager entityManager;
+    private final EventoComboItemRepository eventoComboItemRepository;
 
     public DevolucaoParcialService(EventoRepository eventoRepository, ItemEventoRepository itemEventoRepository,
                                    DevolucaoRepository devolucaoRepository,
@@ -69,7 +72,8 @@ public class DevolucaoParcialService {
                                    FuncionarioRepository funcionarioRepository,
                                    MovimentacaoEstoqueService movimentacaoEstoqueService,
                                    CaixaService caixaService,
-                                   EntityManager entityManager) {
+                                   EntityManager entityManager,
+                                   EventoComboItemRepository eventoComboItemRepository) {
         this.eventoRepository = eventoRepository;
         this.itemEventoRepository = itemEventoRepository;
         this.devolucaoRepository = devolucaoRepository;
@@ -82,6 +86,7 @@ public class DevolucaoParcialService {
         this.movimentacaoEstoqueService = movimentacaoEstoqueService;
         this.caixaService = caixaService;
         this.entityManager = entityManager;
+        this.eventoComboItemRepository = eventoComboItemRepository;
     }
 
     @Transactional
@@ -147,6 +152,9 @@ public class DevolucaoParcialService {
                     "Reembolso em fiado exige uma venda com cliente.");
         }
 
+        // Item 15: combo de volta ao estoque exige a composição gravada na venda; conferido antes de gravar nada.
+        List<EventoComboItem> composicao = composicaoParaDevolver(idEvento, dto.itens(), vendidos);
+
         Devolucao devolucao = new Devolucao();
         devolucao.setIdEvento(idEvento);
         devolucao.setCaixa(caixa);
@@ -168,7 +176,7 @@ public class DevolucaoParcialService {
         if (Boolean.TRUE.equals(forma.getEhDinheiro()) && valorTotal.signum() > 0) {
             caixaService.registrarDevolucaoDinheiro(caixa, idEvento, devolucao.getIdDevolucao(), valorTotal, motivo, ator);
         }
-        devolverAoEstoque(venda, dto.itens(), vendidos, ator);
+        devolverAoEstoque(venda, dto.itens(), vendidos, composicao, ator);
         if (reembolsoFiado) {
             saldoDevedorService.abater(venda.getCliente().getIdCliente(), valorTotal, "reembolsar em fiado");
         }
@@ -194,26 +202,71 @@ public class DevolucaoParcialService {
         return vendidos;
     }
 
+    /**
+     * Composição dos combos da venda, se algum combo volta ao estoque (senão, lista vazia sem consulta). Venda
+     * antiga, sem a composição do combo gravada (anterior à migration 019): 409 com mensagem clara.
+     */
+    private List<EventoComboItem> composicaoParaDevolver(Integer idEvento, List<ItemDevolucaoRequestDTO> itens,
+                                                        Map<Integer, ItemVenda> vendidos) {
+        List<Integer> combos = itens.stream()
+                .filter(i -> i.retornaEstoque()
+                        && vendidos.get(i.idProduto()).produto().getCategoria().getCategoria() == CategoriaBebida.COMBO)
+                .map(ItemDevolucaoRequestDTO::idProduto).distinct().toList();
+        if (combos.isEmpty()) {
+            return List.of();
+        }
+        List<EventoComboItem> composicao = eventoComboItemRepository.findByIdEvento(idEvento);
+        for (Integer combo : combos) {
+            if (composicao.stream().noneMatch(c -> c.getIdCombo().equals(combo))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta venda é anterior ao registro da"
+                        + " composição do combo " + combo + " e não dá para saber o que voltaria ao estoque."
+                        + " Registre o combo com retornaEstoque=false.");
+            }
+        }
+        return composicao;
+    }
+
     private void devolverAoEstoque(Evento venda, List<ItemDevolucaoRequestDTO> itens, Map<Integer, ItemVenda> vendidos,
-                                   Funcionario ator) {
+                                   List<EventoComboItem> composicao, Funcionario ator) {
         Map<Integer, Integer> unidades = new TreeMap<>();
         Map<Integer, Integer> doses = new TreeMap<>();
+        Integer idEvento = venda.getIdEvento();
+        // Doses vendidas por produto (avulsas + dentro de combos): base do ml por dose do livro.
+        Map<Integer, Integer> dosesVendidas = new HashMap<>();
+        vendidos.forEach((id, v) -> dosesVendidas.put(id, v.quantidade()));
+        for (EventoComboItem c : composicao) {
+            dosesVendidas.merge(c.getIdComponente(), c.getQuantidadeTotal(), Math::addExact);
+        }
         for (ItemDevolucaoRequestDTO i : itens) {
             if (!i.retornaEstoque()) {
                 continue;
             }
             CategoriaBebida categoria = vendidos.get(i.idProduto()).produto().getCategoria().getCategoria();
             if (categoria == CategoriaBebida.COMBO) {
-                // Pendente de decisão: a venda baixa os componentes pelo cadastro atual do combo, e o livro não
-                // separa o componente vendido dentro do combo do vendido avulso na mesma venda.
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "A volta ao estoque de combo ainda não está"
-                        + " disponível. Registre o combo com retornaEstoque=false.");
+                // Item 15: componentes proporcionais aos combos devolvidos, pela composição GRAVADA na venda
+                // (evento_combo_item), nunca pelo cadastro atual. O limite de combos devolvidos (já conferido)
+                // impede devolver o mesmo componente duas vezes.
+                List<EventoComboItem> doCombo = composicao.stream()
+                        .filter(c -> c.getIdCombo().equals(i.idProduto())).toList();
+                for (EventoComboItem c : doCombo) {
+                    Produto componente = produtoRepository.findById(c.getIdComponente())
+                            .orElseThrow(() -> new IllegalStateException("Componente do combo não encontrado: "
+                                    + c.getIdComponente()));
+                    CategoriaBebida catComponente = componente.getCategoria().getCategoria();
+                    if (catComponente == CategoriaBebida.COMBO) {
+                        throw new IllegalStateException("Combo dentro de combo não é suportado: " + c.getIdComponente());
+                    }
+                    int quantidade = Math.multiplyExact(c.getQuantidadePorCombo(), i.quantidade());
+                    boolean fracionado = catComponente == CategoriaBebida.BEBIDA_FRACIONADA
+                            || catComponente == CategoriaBebida.DRINK;
+                    (fracionado ? doses : unidades).merge(c.getIdComponente(), quantidade, Math::addExact);
+                }
+                continue;
             }
             boolean fracionado = categoria == CategoriaBebida.BEBIDA_FRACIONADA || categoria == CategoriaBebida.DRINK;
             (fracionado ? doses : unidades).merge(i.idProduto(), i.quantidade(), Math::addExact);
         }
 
-        Integer idEvento = venda.getIdEvento();
         for (Map.Entry<Integer, Integer> e : unidades.entrySet()) {
             Produto produto = produtoRepository.findById(e.getKey())
                     .orElseThrow(() -> new IllegalStateException("Produto da venda não encontrado: " + e.getKey()));
@@ -232,7 +285,7 @@ public class DevolucaoParcialService {
         List<MovimentoVolume> livro = movimentoVolumeRepository.findByIdEventoOrderByIdAsc(idEvento);
         Map<Integer, Map<Integer, Integer>> porGarrafa = new TreeMap<>();
         for (Map.Entry<Integer, Integer> e : doses.entrySet()) {
-            Map<Integer, Integer> alocacao = alocarMl(livro, e.getKey(), vendidos.get(e.getKey()).quantidade(), e.getValue());
+            Map<Integer, Integer> alocacao = alocarMl(livro, e.getKey(), dosesVendidas.get(e.getKey()), e.getValue());
             alocacao.forEach((garrafa, ml) -> porGarrafa.computeIfAbsent(garrafa, k -> new TreeMap<>()).put(e.getKey(), ml));
         }
         for (Map.Entry<Integer, Map<Integer, Integer>> g : porGarrafa.entrySet()) {

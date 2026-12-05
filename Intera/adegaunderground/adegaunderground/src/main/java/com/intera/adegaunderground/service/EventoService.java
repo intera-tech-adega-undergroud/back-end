@@ -1,5 +1,7 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.repository.EventoComboItemRepository;
+import com.intera.adegaunderground.entity.EventoComboItem;
 import com.intera.adegaunderground.dto.*;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.entity.*;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -69,6 +72,12 @@ public class EventoService {
 
     @Autowired
     private CaixaService caixaService;
+
+    @Autowired
+    private PromocaoAplicador promocaoAplicador;
+
+    @Autowired
+    private EventoComboItemRepository eventoComboItemRepository;
 
     private final EstoqueNotifier estoqueNotifier;
 
@@ -273,13 +282,23 @@ public class EventoService {
         bloquearProdutos(produtos.values());
 
         // Precifica com o preço vigente agora; o valor fica gravado na venda (histórico imutável).
-        BigDecimal subtotal = BigDecimal.ZERO;
-        for (Map.Entry<Integer, Integer> entry : quantities.entrySet()) {
-            Produto produto = produtos.get(entry.getKey());
+        // D-Q: a promoção é escolhida aqui, no servidor (nunca vem do front), uma por item; o subtotal é a soma dos
+        // subtotais dos itens já promocionais e o desconto manual incide sobre ele.
+        LocalDateTime agora = LocalDateTime.now();
+        for (Produto produto : produtos.values()) {
             validateStockProduct(produto);
             // D-N: lido depois da trava, antes de gravar qualquer coisa (nada é baixado se falhar).
             exigirProdutoAtivo(produto);
-            subtotal = subtotal.add(produto.getPreco().multiply(BigDecimal.valueOf(entry.getValue())));
+        }
+        Map<Integer, PromocaoAplicador.PrecoItem> promocoes = promocaoAplicador.precos(produtos.values(), agora);
+        Map<Integer, PromocaoAplicador.PrecoItem> precos = new HashMap<>();
+        BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
+        for (Map.Entry<Integer, Integer> entry : quantities.entrySet()) {
+            Produto produto = produtos.get(entry.getKey());
+            PromocaoAplicador.PrecoItem preco = promocoes.getOrDefault(entry.getKey(),
+                    PromocaoAplicador.PrecoItem.semPromocao(PromocaoAplicador.precoCheio(produto)));
+            precos.put(entry.getKey(), preco);
+            subtotal = subtotal.add(preco.precoUnitario().multiply(BigDecimal.valueOf(entry.getValue())));
         }
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
 
@@ -303,7 +322,7 @@ public class EventoService {
         evento.setTipo(TipoEvento.VENDA);
         evento.setFormaPagamento(descreverFormas(dto, parcelas));
         evento.setPago(pago);
-        evento.setDataHoraEvento(LocalDateTime.now());
+        evento.setDataHoraEvento(agora);
         evento.setFuncionario(funcionario);
         evento.setExecutor(executor);
         evento.setCaixa(caixa);
@@ -350,6 +369,7 @@ public class EventoService {
                             .getCategoria()
                             .toString();
 
+            List<EventoComboItem> composicao = new ArrayList<>();
             if (categoria.equals("COMBO")) {
 
                 List<Combo> itensCombo =
@@ -371,6 +391,9 @@ public class EventoService {
                             quantidadeFinal,
                             ctx
                     );
+                    // Item 15: fotografia da composição vendida (a devolução usa esta, não o cadastro atual).
+                    composicao.add(new EventoComboItem(eventoSalvo.getIdEvento(), produto.getIdProduto(),
+                            produtoCombo.getIdProduto(), combo.getQuantidade(), quantidadeFinal));
                 }
 
             } else {
@@ -391,12 +414,21 @@ public class EventoService {
             item.setQuantidade(
                     entry.getValue()
             );
-            item.setPrecoUnitario(produto.getPreco().setScale(2, RoundingMode.HALF_UP));
-            item.setSubtotalItem(produto.getPreco()
-                    .multiply(BigDecimal.valueOf(entry.getValue()))
-                    .setScale(2, RoundingMode.HALF_UP));
+            PromocaoAplicador.PrecoItem preco = precos.get(entry.getKey());
+            BigDecimal quantidade = BigDecimal.valueOf(entry.getValue());
+            item.setPrecoCheio(preco.precoCheio());
+            item.setPrecoUnitario(preco.precoUnitario());
+            item.setSubtotalItem(preco.precoUnitario().multiply(quantidade).setScale(2, RoundingMode.HALF_UP));
+            item.setDescontoPromocao(preco.descontoPorUnidade().multiply(quantidade).setScale(2, RoundingMode.HALF_UP));
+            item.setPromocao(preco.promocao());
 
-            itemEventoRepository.save(item);
+            if (composicao.isEmpty()) {
+                itemEventoRepository.save(item);
+            } else {
+                // O item do combo vai ao banco antes da composição (FK de evento_combo_item para item_evento).
+                itemEventoRepository.saveAndFlush(item);
+                eventoComboItemRepository.saveAll(composicao);
+            }
         }
 
         return eventoSalvo;

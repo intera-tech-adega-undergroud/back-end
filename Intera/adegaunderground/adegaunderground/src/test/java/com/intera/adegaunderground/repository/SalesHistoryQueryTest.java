@@ -173,4 +173,33 @@ class SalesHistoryQueryTest {
             org.junit.jupiter.api.Assertions.assertFalse(jpql.contains("RECEBIMENTO"), jpql);
         }
     }
+
+    // D-Q e item 15: consultas de promoção, produtos-alvo e itens da venda com a promoção.
+    @Test
+    void promotionQueriesCompile() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.of(2026, 12, 5, 12, 0);
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session.createSelectionQuery(PromocaoRepository.VIGENTES_PARA_JPQL,
+                            com.intera.adegaunderground.entity.Promocao.class)
+                    .setParameter("produtos", java.util.List.of(1)).setParameter("categorias", java.util.List.of(2))
+                    .setParameter("agora", now));
+            assertDoesNotThrow(() -> session.createSelectionQuery(PromocaoRepository.VIGENTES_JPQL,
+                            com.intera.adegaunderground.entity.Promocao.class).setParameter("agora", now));
+            for (Integer id : new Integer[]{1, null}) {
+                assertDoesNotThrow(() -> session.createSelectionQuery(PromocaoRepository.LISTAGEM_JPQL,
+                                com.intera.adegaunderground.entity.Promocao.class)
+                        .setParameter("vigentes", true).setParameter("agora", now)
+                        .setParameter("idProduto", id).setParameter("idCategoria", id));
+            }
+            assertDoesNotThrow(() -> session.createSelectionQuery(ProdutoRepository.ALVOS_DE_PROMOCAO_JPQL,
+                            com.intera.adegaunderground.entity.Produto.class)
+                    .setParameter("ids", java.util.List.of(1)).setParameter("categorias", java.util.List.of(2)));
+            assertDoesNotThrow(() -> session.createSelectionQuery("select i from ItemEvento i join fetch i.produto"
+                            + " left join fetch i.promocao where i.evento.idEvento = :idEvento",
+                    com.intera.adegaunderground.entity.ItemEvento.class).setParameter("idEvento", 1));
+            assertDoesNotThrow(() -> session.createSelectionQuery(
+                            "select c from EventoComboItem c where c.idEvento = :id",
+                            com.intera.adegaunderground.entity.EventoComboItem.class).setParameter("id", 1));
+        }
+    }
 }

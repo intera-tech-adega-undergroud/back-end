@@ -9,6 +9,6 @@ import java.util.List;
 
 public interface ItemEventoRepository extends JpaRepository<ItemEvento, Long> {
 
-    @Query("select i from ItemEvento i join fetch i.produto where i.evento.idEvento = :idEvento")
+    @Query("select i from ItemEvento i join fetch i.produto left join fetch i.promocao where i.evento.idEvento = :idEvento")
     List<ItemEvento> findItensDaVenda(@Param("idEvento") Integer idEvento);
 }

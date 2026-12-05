@@ -46,4 +46,12 @@ public interface ProdutoRepository extends JpaRepository<Produto, Integer> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Produto p where p.idProduto = :id")
     Optional<Produto> findParaMovimentar(@Param("id") Integer id);
+
+    /** Produtos ativos alvo de alguma promoção (por id ou por categoria): base de GET /promocoes/vigentes. */
+    String ALVOS_DE_PROMOCAO_JPQL = "select p from Produto p left join fetch p.categoria c"
+            + " where (p.ativo is null or p.ativo = true) and (p.idProduto in :ids or c.idCategoria in :categorias)";
+
+    @Query(ALVOS_DE_PROMOCAO_JPQL)
+    List<Produto> alvosDePromocao(@Param("ids") java.util.Collection<Integer> ids,
+                                  @Param("categorias") java.util.Collection<Integer> categorias);
 }

@@ -40,6 +40,26 @@ public class ItemEvento {
     @Column(name = "subtotal_item", precision = 10, scale = 2)
     private BigDecimal subtotalItem;
 
+    /** Preço de tabela no momento da venda (018). Item antigo: null. Sem promoção: igual ao preco_unitario. */
+    @Column(name = "preco_cheio", precision = 10, scale = 2)
+    private BigDecimal precoCheio;
+
+    /** Desconto da promoção na linha: quantidade × (preco_cheio − preco_unitario). 0 sem promoção. */
+    @Column(name = "desconto_promocao", nullable = false, precision = 10, scale = 2)
+    private BigDecimal descontoPromocao = BigDecimal.ZERO;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_promocao")
+    private Promocao promocao;
+
+    public BigDecimal getPrecoCheio() { return precoCheio; }
+    public void setPrecoCheio(BigDecimal precoCheio) { this.precoCheio = precoCheio; }
+    public BigDecimal getDescontoPromocao() { return descontoPromocao; }
+    public void setDescontoPromocao(BigDecimal descontoPromocao) { this.descontoPromocao = descontoPromocao; }
+    public Promocao getPromocao() { return promocao; }
+    public void setPromocao(Promocao promocao) { this.promocao = promocao; }
+
     public BigDecimal getPrecoUnitario() { return precoUnitario; }
     public void setPrecoUnitario(BigDecimal precoUnitario) { this.precoUnitario = precoUnitario; }
     public BigDecimal getSubtotalItem() { return subtotalItem; }

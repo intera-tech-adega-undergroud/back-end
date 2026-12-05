@@ -110,6 +110,11 @@ public class SecurityConfig {
                     // Histórico de preços: produtos_preco (antes da regra geral de GET /produtos/**).
                     auth.requestMatchers(HttpMethod.GET, "/produtos/*/historico-preco").hasAuthority(PRODUTOS_PRECO);
                     auth.requestMatchers(HttpMethod.GET, "/produtos", "/produtos/**").hasAuthority(PRODUTOS_VER);
+                    // Promoções (item 16): escrever = produtos_preco; ler (inclusive /vigentes do PDV) = produtos_ver.
+                    auth.requestMatchers(HttpMethod.GET, "/promocoes", "/promocoes/**").hasAuthority(PRODUTOS_VER);
+                    auth.requestMatchers(HttpMethod.POST, "/promocoes").hasAuthority(PRODUTOS_PRECO);
+                    auth.requestMatchers(HttpMethod.PUT, "/promocoes/*").hasAuthority(PRODUTOS_PRECO);
+                    auth.requestMatchers(HttpMethod.PATCH, "/promocoes/*/ativo").hasAuthority(PRODUTOS_PRECO);
                     auth.requestMatchers(HttpMethod.POST, "/produtos").hasAuthority(PRODUTOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/produtos/**").hasAuthority(PRODUTOS_CRIAR);
                     auth.requestMatchers(HttpMethod.DELETE, "/produtos/**").hasAuthority(PRODUTOS_EXCLUIR);

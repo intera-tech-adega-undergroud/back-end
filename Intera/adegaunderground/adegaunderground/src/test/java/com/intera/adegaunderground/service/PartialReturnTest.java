@@ -50,6 +50,9 @@ class PartialReturnTest {
     Caixa register;
     final List<Devolucao> saved = new ArrayList<>();
 
+    private com.intera.adegaunderground.repository.EventoComboItemRepository comboSnapshots =
+            mock(com.intera.adegaunderground.repository.EventoComboItemRepository.class);
+
     @BeforeEach
     void setUp() {
         events = mock(EventoRepository.class);
@@ -66,7 +69,7 @@ class PartialReturnTest {
         registers = mock(CaixaService.class);
         em = mock(EntityManager.class);
         service = new DevolucaoParcialService(events, saleItems, returns, forms, volumeLedger, products, bottles,
-                new SaldoDevedorService(em, clients), employees, ledgerWriter, registers, em);
+                new SaldoDevedorService(em, clients), employees, ledgerWriter, registers, em, comboSnapshots);
 
         junior = new Funcionario();
         junior.setIdFuncionario(3);
@@ -315,14 +318,83 @@ class PartialReturnTest {
     }
 
     @Test
-    void comboCanBeReturnedButNotBackToStockYet() {
+    void oldComboSaleWithoutRecordedCompositionCannotGoBackToStock() {
         sold(product(20, CategoriaBebida.COMBO, 0), 1);
+        when(comboSnapshots.findByIdEvento(10)).thenReturn(List.of());   // venda anterior à 019
 
-        assertStatus(HttpStatus.CONFLICT,
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.registrar(10, request("PIX", "30.00", item(20, 1, "30.00", true))));
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        assertTrue(e.getReason().contains("anterior ao registro da composição"), e.getReason());
+        assertTrue(e.getReason().contains("retornaEstoque=false"), e.getReason());
+        nothingWasWritten();
 
         service.registrar(10, request("PIX", "30.00", item(20, 1, "30.00", false)));
         verifyNoInteractions(ledgerWriter);
+    }
+
+    // Item 15: componentes voltam pela composição GRAVADA na venda (o cadastro atual do combo não é lido).
+    @Test
+    void comboComponentsGoBackInProportionToTheReturnedCombos() {
+        Produto combo = product(20, CategoriaBebida.COMBO, 0);
+        Produto beer = product(7, CategoriaBebida.BEBIDA_UNIDADE, 10);
+        Produto ice = product(8, CategoriaBebida.DIVERSOS, 5);
+        sold(combo, 3, beer, 1);   // 3 combos (4 cervejas + 1 gelo cada) e 1 cerveja avulsa
+        when(comboSnapshots.findByIdEvento(10)).thenReturn(List.of(
+                new com.intera.adegaunderground.entity.EventoComboItem(10, 20, 7, 4, 12),
+                new com.intera.adegaunderground.entity.EventoComboItem(10, 20, 8, 1, 3)));
+
+        // 2 combos de volta ao estoque + a cerveja avulsa de volta.
+        service.registrar(10, request("PIX", "70.00", item(20, 2, "60.00", true), item(7, 1, "10.00", true)));
+
+        // cerveja: 2 × 4 (combos) + 1 (avulsa) = 9, um movimento por produto; gelo: 2 × 1.
+        assertEquals(19, beer.getQtdUnidade());
+        assertEquals(7, ice.getQtdUnidade());
+        verify(ledgerWriter).registrarEstoque(beer, TipoMovimentoEstoque.DEVOLUCAO, 9, 10, 10, 3);
+        verify(ledgerWriter).registrarEstoque(ice, TipoMovimentoEstoque.DEVOLUCAO, 2, 5, 10, 3);
+        verify(ledgerWriter, times(2)).registrarEstoque(any(), any(), anyInt(), anyInt(), any(), any());
+        verify(ledgerWriter, never()).registrarEstoque(eq(combo), any(), anyInt(), anyInt(), any(), any());
+        // Travas dos produtos em ordem de id.
+        InOrder locks = inOrder(em);
+        locks.verify(em).refresh(beer, LockModeType.PESSIMISTIC_WRITE);
+        locks.verify(em).refresh(ice, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
+    void comboReturnsAreLimitedByTheCombosSoldSoComponentsNeverGoBackTwice() {
+        product(7, CategoriaBebida.BEBIDA_UNIDADE, 10);
+        sold(product(20, CategoriaBebida.COMBO, 0), 2);
+        when(comboSnapshots.findByIdEvento(10)).thenReturn(List.of(
+                new com.intera.adegaunderground.entity.EventoComboItem(10, 20, 7, 4, 8)));
+        List<Object[]> earlier = new ArrayList<>();
+        earlier.add(new Object[]{20, 2L});   // os 2 combos já voltaram numa devolução anterior
+        when(returns.quantidadesDevolvidas(10)).thenReturn(earlier);
+
+        assertStatus(HttpStatus.CONFLICT,
+                () -> service.registrar(10, request("PIX", "30.00", item(20, 1, "30.00", true))));
+        nothingWasWritten();
+    }
+
+    @Test
+    void comboWithADoseComponentGivesTheMlBackUsingAllDosesOfTheSale() {
+        // 2 combos com 1 dose (50 ml) cada + 1 dose avulsa = 3 doses, 150 ml da garrafa 1.
+        Produto combo = product(20, CategoriaBebida.COMBO, 0);
+        product(30, CategoriaBebida.BEBIDA_FRACIONADA, 0);
+        sold(combo, 2, product(30, CategoriaBebida.BEBIDA_FRACIONADA, 0), 1);
+        when(comboSnapshots.findByIdEvento(10)).thenReturn(List.of(
+                new com.intera.adegaunderground.entity.EventoComboItem(10, 20, 30, 1, 2)));
+        when(volumeLedger.findByIdEventoOrderByIdAsc(10)).thenReturn(List.of(
+                volume(1, 1, TipoMovimentoVolume.VENDA, -150, 30)));
+        UnidadeBebida bottle = new UnidadeBebida();
+        bottle.setIdUnidadeBebida(1);
+        bottle.setMlAtual(100);
+        bottle.setStatus(StatusBebida.ABERTO);
+        when(em.find(UnidadeBebida.class, 1, LockModeType.PESSIMISTIC_WRITE)).thenReturn(bottle);
+
+        service.registrar(10, request("PIX", "30.00", item(20, 1, "30.00", true)));
+
+        assertEquals(150, bottle.getMlAtual());
+        verify(ledgerWriter).registrarVolume(bottle, TipoMovimentoVolume.CANCELAMENTO, 50, 100, 30, 10, 3);
     }
 
     private static MovimentoVolume volume(int id, int bottle, TipoMovimentoVolume type, int ml, int soldProduct) {

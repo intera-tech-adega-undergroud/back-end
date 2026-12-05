@@ -317,7 +317,8 @@ class CashRegisterConcurrencyTest {
         when(employees.findByEmail("junior@adega.com")).thenReturn(Optional.of(junior));
         DevolucaoParcialService partial = new DevolucaoParcialService(events, saleItems, returns, forms,
                 mock(MovimentoVolumeRepository.class), products, mock(UnidadeBebidaRepository.class),
-                mock(SaldoDevedorService.class), employees, ledgerWriter, registersService, mock(EntityManager.class));
+                mock(SaldoDevedorService.class), employees, ledgerWriter, registersService, mock(EntityManager.class),
+                mock(com.intera.adegaunderground.repository.EventoComboItemRepository.class));
 
         Evento sale = new Evento();
         sale.setIdEvento(10);

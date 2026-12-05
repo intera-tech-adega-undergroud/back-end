@@ -40,6 +40,11 @@ class StockControlTest {
     @BeforeEach
     void setUp() {
         service = new EventoService(mock(EstoqueNotifier.class));
+        // D-Q / item 15: sem promoção vigente (mapa vazio) e composição do combo simulada.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "promocaoAplicador",
+                mock(PromocaoAplicador.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "eventoComboItemRepository",
+                mock(com.intera.adegaunderground.repository.EventoComboItemRepository.class));
         EventoRepository events = mock(EventoRepository.class);
         products = mock(ProdutoRepository.class);
         bottles = mock(UnidadeBebidaRepository.class);
