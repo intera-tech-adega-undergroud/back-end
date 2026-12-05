@@ -181,4 +181,69 @@ class DashboardControllerTest {
         mvc.perform(get(RESUMO).header("Authorization", auth).param("escopo", "CAIXA"))
                 .andExpect(status().isBadRequest());
     }
+
+    // ---- Mais vendidos ----
+
+    private static final String MAIS_VENDIDOS = "/eventos/dashboard/mais-vendidos";
+
+    @Test
+    void topProductsNeedSalesHistory() throws Exception {
+        mvc.perform(get(MAIS_VENDIDOS)).andExpect(status().isUnauthorized());
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization",
+                        loginAs("estoque@adega.com", PermissaoCodigo.ESTOQUE_VER, PermissaoCodigo.CAIXA_ABRIR_FECHAR)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization",
+                        loginAs("vendedor@adega.com", PermissaoCodigo.VENDAS_REGISTRAR)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(dashboardService);
+    }
+
+    @Test
+    void topProductsPassTheParametersAndReturnTheContract() throws Exception {
+        when(dashboardService.maisVendidos(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), "CAIXA", 5, 3))
+                .thenReturn(new com.intera.adegaunderground.dto.MaisVendidosDashboardDTO(
+                        new EscopoDashboardDTO("CAIXA", 5), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), 3,
+                        List.of(new com.intera.adegaunderground.dto.ProdutoMaisVendidoDTO(
+                                3, "Dose de Gin", "BEBIDA_FRACIONADA", 12, new BigDecimal("180.00")))));
+
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO))
+                        .param("dataInicio", "2026-12-01").param("dataFim", "2026-12-04")
+                        .param("escopo", "CAIXA").param("idCaixa", "5").param("limite", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.escopo.tipo").value("CAIXA"))
+                .andExpect(jsonPath("$.escopo.idCaixa").value(5))
+                .andExpect(jsonPath("$.dataInicio").value("2026-12-01"))
+                .andExpect(jsonPath("$.dataFim").value("2026-12-04"))
+                .andExpect(jsonPath("$.limite").value(3))
+                .andExpect(jsonPath("$.produtos[0].idProduto").value(3))
+                .andExpect(jsonPath("$.produtos[0].nome").value("Dose de Gin"))
+                .andExpect(jsonPath("$.produtos[0].categoria").value("BEBIDA_FRACIONADA"))
+                .andExpect(jsonPath("$.produtos[0].quantidade").value(12))
+                .andExpect(jsonPath("$.produtos[0].valor").value(180.00));
+    }
+
+    @Test
+    void topProductsWithoutParametersLetTheServiceDecide() throws Exception {
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO)))
+                .andExpect(status().isOk());
+        verify(dashboardService).maisVendidos(null, null, null, null, null);
+    }
+
+    @Test
+    void topProductsErrors() throws Exception {
+        String auth = loginAs("junior@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        when(dashboardService.maisVendidos(null, null, null, null, 51))
+                .thenThrow(new IllegalArgumentException("O limite deve estar entre 1 e 50."));
+        when(dashboardService.maisVendidos(null, null, "CAIXA", 6, null))
+                .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Você só pode ver o dashboard do seu próprio caixa."));
+
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", auth).param("limite", "51"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", auth).param("limite", "abc"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", auth).param("dataFim", "04/12/2026"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(MAIS_VENDIDOS).header("Authorization", auth).param("escopo", "CAIXA").param("idCaixa", "6"))
+                .andExpect(status().isForbidden());
+    }
 }

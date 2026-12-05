@@ -79,6 +79,20 @@ public class DashboardQueryRepository {
               AND (:idCaixa IS NULL OR d.caixa.idCaixa = :idCaixa)
             """;
 
+    /**
+     * Mais vendidos: itens das vendas CONCLUIDAS do período/escopo, agrupados pelo produto vendido (o combo é o
+     * próprio item; componentes não são expandidos). [idProduto, nome, categoria (enum ou null), quantidade,
+     * valor]. Valor = subtotal gravado no item; em item antigo sem subtotal, preço gravado × quantidade.
+     * Ordem: quantidade, valor (decrescentes), nome, id.
+     */
+    public static final String TOP_PRODUCTS_JPQL = "SELECT p.idProduto, p.nome, c.categoria,"
+            + " SUM(i.quantidade) AS qtd,"
+            + " COALESCE(SUM(COALESCE(i.subtotalItem, i.precoUnitario * i.quantidade)), 0) AS valor"
+            + " FROM ItemEvento i JOIN i.evento e JOIN i.produto p LEFT JOIN p.categoria c"
+            + " WHERE " + VENDAS_VALIDAS
+            + " GROUP BY p.idProduto, p.nome, c.categoria"
+            + " ORDER BY qtd DESC, valor DESC, LOWER(p.nome) ASC, p.idProduto ASC";
+
     public static final String RESTOCK_JPQL = """
             SELECT p
             FROM Produto p
@@ -142,6 +156,14 @@ public class DashboardQueryRepository {
     public List<Object[]> serieDevolucoes(LocalDateTime start, LocalDateTime end, Integer idCaixa, boolean porHora) {
         return entityManager.createQuery(porHora ? RETURNS_BY_HOUR_JPQL : RETURNS_BY_DAY_JPQL, Object[].class)
                 .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getResultList();
+    }
+
+    /** Até {@code limite} linhas de TOP_PRODUCTS_JPQL. */
+    public List<Object[]> maisVendidos(LocalDateTime start, LocalDateTime end, Integer idCaixa, int limite) {
+        return entityManager.createQuery(TOP_PRODUCTS_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .setMaxResults(limite)
                 .getResultList();
     }
 

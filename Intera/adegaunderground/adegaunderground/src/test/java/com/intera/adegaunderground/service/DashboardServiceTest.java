@@ -314,4 +314,79 @@ class DashboardServiceTest {
         assertEquals(DashboardService.CATEGORIAS_REPOSICAO,
                 java.util.Set.of(CategoriaBebida.BEBIDA_UNIDADE, CategoriaBebida.DIVERSOS));
     }
+
+    // ---- Mais vendidos (item 12, desejável) ----
+
+    private static Object[] row(int id, String name, CategoriaBebida type, long qty, String value) {
+        return new Object[]{id, name, type, qty, new BigDecimal(value)};
+    }
+
+    @Test
+    void topProductsDefaultToTodayStoreAndTenAndMapTheRows() {
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, null, 10)).thenReturn(List.of(
+                row(3, "Dose de Gin", CategoriaBebida.BEBIDA_FRACIONADA, 12L, "180.00"),
+                row(9, "Combo Gelo", CategoriaBebida.COMBO, 2L, "90.00"),
+                row(4, "Sem categoria", null, 1L, "5.00")));
+
+        var r = service.maisVendidos(null, null, null, null, null);
+
+        assertEquals("LOJA", r.escopo().tipo());
+        assertNull(r.escopo().idCaixa());
+        assertEquals(LocalDate.of(2026, 12, 4), r.dataInicio());
+        assertEquals(LocalDate.of(2026, 12, 4), r.dataFim());
+        assertEquals(10, r.limite());
+        assertEquals(List.of(3, 9, 4), r.produtos().stream().map(p -> p.idProduto()).toList());
+        assertEquals("BEBIDA_FRACIONADA", r.produtos().get(0).categoria());
+        assertEquals(12L, r.produtos().get(0).quantidade());
+        assertEquals(new BigDecimal("180.00"), r.produtos().get(0).valor());
+        assertEquals("COMBO", r.produtos().get(1).categoria());
+        assertNull(r.produtos().get(2).categoria());
+    }
+
+    @Test
+    void topProductsUseThePeriodScopeAndLimitOfTheRequest() {
+        register(5, null);
+        when(queries.maisVendidos(any(), any(), any(), anyInt())).thenReturn(List.of());
+
+        var r = service.maisVendidos(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), "caixa", 5, 50);
+
+        verify(queries).maisVendidos(LocalDateTime.of(2026, 12, 1, 0, 0), NEXT_DAY, 5, 50);
+        assertEquals("CAIXA", r.escopo().tipo());
+        assertEquals(50, r.limite());
+        assertTrue(r.produtos().isEmpty());
+    }
+
+    @Test
+    void topProductsLimitMustBeBetweenOneAndFifty() {
+        for (int invalid : new int[]{0, -1, 51}) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> service.maisVendidos(null, null, null, null, invalid));
+            assertTrue(e.getMessage().contains("50"));
+        }
+        verify(queries, never()).maisVendidos(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void topProductsValidateThePeriodAndScopeLikeTheSummary() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.maisVendidos(LocalDate.of(2026, 12, 4), null, null, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.maisVendidos(LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 4), null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.maisVendidos(null, null, "CAIXA", null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.maisVendidos(null, null, "LOJA", 5, null));
+        verify(queries, never()).maisVendidos(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void topProductsFollowTheRegisterOwnershipRule() {
+        loginWith("joao@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        register(5, employee(9, "joao@adega.com"));
+        register(6, employee(3, "maria@adega.com"));
+
+        assertEquals(5, service.maisVendidos(null, null, "CAIXA", 5, null).escopo().idCaixa());
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.maisVendidos(null, null, "CAIXA", 6, null));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+        verify(queries, never()).maisVendidos(any(), any(), eq(6), anyInt());
+    }
 }

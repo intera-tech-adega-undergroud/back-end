@@ -134,7 +134,8 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.POST, "/eventos/venda").hasAuthority(VENDAS_REGISTRAR);
                     auth.requestMatchers(HttpMethod.GET, "/eventos/vendas/paginados").hasAuthority(VENDAS_HISTORICO);
                     // Dashboard: o escopo CAIXA ainda aplica a regra de posse do caixa no DashboardService.
-                    auth.requestMatchers(HttpMethod.GET, "/eventos/dashboard/resumo").hasAuthority(VENDAS_HISTORICO);
+                    auth.requestMatchers(HttpMethod.GET, "/eventos/dashboard/resumo", "/eventos/dashboard/mais-vendidos")
+                            .hasAuthority(VENDAS_HISTORICO);
                     auth.requestMatchers(HttpMethod.GET, "/eventos/dashboard/reposicao").hasAnyAuthority(VENDAS_HISTORICO, ESTOQUE_VER);
                     auth.requestMatchers(HttpMethod.GET, "/eventos/{id:\\d+}").hasAuthority(VENDAS_HISTORICO);
                     auth.requestMatchers(HttpMethod.POST, "/eventos/{id:\\d+}/cancelamento",
@@ -207,4 +208,4 @@ public class SecurityConfig {
 
         return source;
     }
-}
+}

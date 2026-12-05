@@ -105,4 +105,9 @@ class DashboardQueryTest {
                     .setParameter("categorias", Set.of(CategoriaBebida.BEBIDA_UNIDADE, CategoriaBebida.DIVERSOS)));
         }
     }
+
+    @Test
+    void topProductsQueryCompilesForStoreAndRegister() {
+        compiles(DashboardQueryRepository.TOP_PRODUCTS_JPQL, Object[].class);
+    }
 }

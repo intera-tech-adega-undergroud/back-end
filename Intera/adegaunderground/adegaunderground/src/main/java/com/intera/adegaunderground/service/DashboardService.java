@@ -2,6 +2,8 @@ package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EscopoDashboardDTO;
+import com.intera.adegaunderground.dto.MaisVendidosDashboardDTO;
+import com.intera.adegaunderground.dto.ProdutoMaisVendidoDTO;
 import com.intera.adegaunderground.dto.PontoSerieDashboardDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
@@ -68,18 +70,9 @@ public class DashboardService {
      * No escopo CAIXA vale a regra de posse do caixa: sem caixa_abrir_fechar, só os próprios caixas (403).
      */
     public ResumoVendasDashboardDTO resumoVendas(LocalDate dataInicio, LocalDate dataFim, String escopo, Integer idCaixa) {
-        LocalDate hoje = LocalDate.now(clock);
-        if ((dataInicio == null) != (dataFim == null)) {
-            throw new IllegalArgumentException("Informe as duas datas (dataInicio e dataFim) ou nenhuma (hoje).");
-        }
-        LocalDate inicio = dataInicio == null ? hoje : dataInicio;
-        LocalDate fim = dataFim == null ? hoje : dataFim;
-        if (inicio.isAfter(fim)) {
-            throw new IllegalArgumentException("A data inicial não pode ser depois da data final.");
-        }
-        if (LocalDate.MAX.equals(fim)) {
-            throw new IllegalArgumentException("Data final fora do intervalo permitido.");
-        }
+        Periodo periodo = periodo(dataInicio, dataFim);
+        LocalDate inicio = periodo.inicio();
+        LocalDate fim = periodo.fim();
         EscopoDashboardDTO aplicado = escopo(escopo, idCaixa);
 
         LocalDateTime start = inicio.atStartOfDay();
@@ -107,6 +100,55 @@ public class DashboardService {
                 porHora ? ResumoVendasDashboardDTO.HORA : ResumoVendasDashboardDTO.DIA,
                 serie(inicio, fim, porHora, queries.serieVendas(start, end, caixa, porHora),
                         queries.serieDevolucoes(start, end, caixa, porHora)));
+    }
+
+    public static final int LIMITE_MAIS_VENDIDOS_PADRAO = 10;
+    public static final int LIMITE_MAIS_VENDIDOS_MAXIMO = 50;
+
+    /**
+     * Produtos mais vendidos (item 12, desejável). Mesmo período, escopo e regra de posse do resumo; só vendas
+     * CONCLUIDAS. Quantidade = soma de item_evento.quantidade: combo conta como o próprio item (sem expandir os
+     * componentes); DRINK e BEBIDA_FRACIONADA contam em doses. Limite padrão 10, de 1 a 50 (400 fora disso).
+     */
+    public MaisVendidosDashboardDTO maisVendidos(LocalDate dataInicio, LocalDate dataFim, String escopo,
+                                                 Integer idCaixa, Integer limite) {
+        int aplicadoLimite = limite == null ? LIMITE_MAIS_VENDIDOS_PADRAO : limite;
+        if (aplicadoLimite < 1 || aplicadoLimite > LIMITE_MAIS_VENDIDOS_MAXIMO) {
+            throw new IllegalArgumentException("O limite deve estar entre 1 e " + LIMITE_MAIS_VENDIDOS_MAXIMO + ".");
+        }
+        Periodo periodo = periodo(dataInicio, dataFim);
+        EscopoDashboardDTO aplicado = escopo(escopo, idCaixa);
+        List<ProdutoMaisVendidoDTO> produtos = queries.maisVendidos(periodo.inicio().atStartOfDay(),
+                        periodo.fim().plusDays(1).atStartOfDay(), aplicado.idCaixa(), aplicadoLimite).stream()
+                .map(DashboardService::paraMaisVendido)
+                .toList();
+        return new MaisVendidosDashboardDTO(aplicado, periodo.inicio(), periodo.fim(), aplicadoLimite, produtos);
+    }
+
+    private static ProdutoMaisVendidoDTO paraMaisVendido(Object[] r) {
+        return new ProdutoMaisVendidoDTO((Integer) r[0], (String) r[1],
+                r[2] == null ? null : ((CategoriaBebida) r[2]).name(),
+                r[3] == null ? 0 : ((Number) r[3]).longValue(), valor(r[4]));
+    }
+
+    private record Periodo(LocalDate inicio, LocalDate fim) {
+    }
+
+    /** Datas do calendário com as duas pontas incluídas; sem as duas datas, o dia de hoje. */
+    private Periodo periodo(LocalDate dataInicio, LocalDate dataFim) {
+        LocalDate hoje = LocalDate.now(clock);
+        if ((dataInicio == null) != (dataFim == null)) {
+            throw new IllegalArgumentException("Informe as duas datas (dataInicio e dataFim) ou nenhuma (hoje).");
+        }
+        LocalDate inicio = dataInicio == null ? hoje : dataInicio;
+        LocalDate fim = dataFim == null ? hoje : dataFim;
+        if (inicio.isAfter(fim)) {
+            throw new IllegalArgumentException("A data inicial não pode ser depois da data final.");
+        }
+        if (LocalDate.MAX.equals(fim)) {
+            throw new IllegalArgumentException("Data final fora do intervalo permitido.");
+        }
+        return new Periodo(inicio, fim);
     }
 
     /** Monta todos os baldes do período (os vazios com zero), juntando vendas e devoluções pelo começo do balde. */
