@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.dto.FiadoDTO;
+import com.intera.adegaunderground.dto.CancelarRecebimentoDTO;
 import com.intera.adegaunderground.dto.PagamentoFiadoDTO;
 import com.intera.adegaunderground.dto.RecebimentoFiadoDTO;
 import com.intera.adegaunderground.service.RecebimentoFiadoService;
@@ -75,5 +76,12 @@ public class FiadoController {
     @PostMapping("/pagamento")
     public ResponseEntity<RecebimentoFiadoDTO> pagarFiado(@Valid @RequestBody PagamentoFiadoDTO dto) {
         return ResponseEntity.status(201).body(recebimentoFiadoService.registrar(dto));
+    }
+
+    /** D-W: estorna um recebimento de fiado lançado errado (permissão vendas_cancelar). */
+    @PostMapping("/recebimentos/{id:\\d+}/cancelamento")
+    public ResponseEntity<RecebimentoFiadoDTO> cancelarRecebimento(@PathVariable Integer id,
+                                                                   @Valid @RequestBody CancelarRecebimentoDTO dto) {
+        return ResponseEntity.ok(recebimentoFiadoService.cancelar(id, dto));
     }
 }

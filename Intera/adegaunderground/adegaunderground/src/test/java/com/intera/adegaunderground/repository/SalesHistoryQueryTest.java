@@ -142,4 +142,35 @@ class SalesHistoryQueryTest {
                     .setParameter("idCombo", 30));
         }
     }
+
+    // D-U: extrato de fiado; 016: total por forma do caixa só com vendas.
+    @Test
+    void fiadoStatementAndRegisterPaymentQueriesCompile() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session.createSelectionQuery(ExtratoFiadoQueryRepository.EVENTOS_JPQL,
+                            ExtratoEventoLinha.class)
+                    .setParameter("idCliente", 1).setParameter("start", java.time.LocalDateTime.of(2026, 12, 1, 0, 0)));
+            assertDoesNotThrow(() -> session.createSelectionQuery(ExtratoFiadoQueryRepository.DEVOLUCOES_JPQL,
+                            ExtratoDevolucaoLinha.class)
+                    .setParameter("idCliente", 1).setParameter("start", null));
+            assertDoesNotThrow(() -> session.createSelectionQuery(EventoPagamentoRepository.TOTAIS_POR_FORMA_JPQL,
+                            com.intera.adegaunderground.dto.TotalFormaPagamentoDTO.class)
+                    .setParameter("idCaixa", 5));
+        }
+    }
+
+    // D-T/D-W: as consultas de venda continuam filtrando tipo VENDA (recebimento de fiado fica de fora).
+    @Test
+    void saleQueriesKeepFilteringOnlySales() {
+        String venda = "TipoEvento.VENDA";
+        for (String jpql : java.util.List.of(CursorQueryRepository.SALES_HISTORY_JPQL,
+                DashboardQueryRepository.SALES_JPQL, DashboardQueryRepository.ITEMS_JPQL,
+                DashboardQueryRepository.WITHOUT_SPLIT_JPQL, DashboardQueryRepository.PAYMENTS_JPQL,
+                DashboardQueryRepository.CANCELLED_JPQL, DashboardQueryRepository.SALES_BY_DAY_JPQL,
+                DashboardQueryRepository.SALES_BY_HOUR_JPQL, DashboardQueryRepository.TOP_PRODUCTS_JPQL,
+                CaixaRepository.DESCONTOS_JPQL, EventoPagamentoRepository.TOTAIS_POR_FORMA_JPQL)) {
+            org.junit.jupiter.api.Assertions.assertTrue(jpql.contains(venda), jpql);
+            org.junit.jupiter.api.Assertions.assertFalse(jpql.contains("RECEBIMENTO"), jpql);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.config.UsuarioLogado;
+import com.intera.adegaunderground.dto.CancelarRecebimentoDTO;
 import com.intera.adegaunderground.dto.PagamentoFiadoDTO;
 import com.intera.adegaunderground.dto.RecebimentoFiadoDTO;
 import com.intera.adegaunderground.entity.Caixa;
@@ -29,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -124,6 +126,77 @@ public class RecebimentoFiadoService {
         return new RecebimentoFiadoDTO(salvo.getIdEvento(), cliente.getIdCliente(), cliente.getNome(), valor,
                 forma.getCodigo(), forma.getDescricao(), caixa.getIdCaixa(), ator.getIdFuncionario(),
                 ator.getNomeUsuario(), observacao, salvo.getDataHoraEvento(), saldoAnterior, saldoPosterior);
+    }
+
+    /**
+     * Estorno de recebimento lançado errado (D-W = 1). Qualquer usuário com vendas_cancelar (a rota exige). Só
+     * RECEBIMENTO (400 outro tipo) CONCLUIDA (409 já cancelado), com o caixa do recebimento ABERTO (409). Marca
+     * CANCELADA com data, autor e motivo e devolve o valor ao saldo devedor. Não grava DEVOLUCAO_DINHEIRO: a view
+     * (016) já tira o recebimento cancelado de recebimentos_fiado_* e do esperado.
+     * Travas: o evento (exclusiva, como o cancelamento de venda), o caixa (compartilhada, a da venda) e o cliente.
+     */
+    @Transactional
+    public RecebimentoFiadoDTO cancelar(Integer idRecebimento, CancelarRecebimentoDTO dto) {
+        Evento recebimento = eventoRepository.findParaCancelar(idRecebimento)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recebimento não encontrado"));
+        if (recebimento.getTipo() != TipoEvento.RECEBIMENTO) {
+            throw new IllegalArgumentException("O evento " + idRecebimento + " não é um recebimento de fiado"
+                    + " (para venda use POST /eventos/{id}/cancelamento).");
+        }
+        if (recebimento.getStatus() == StatusVenda.CANCELADA) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este recebimento já foi cancelado.");
+        }
+        String motivo = dto.motivo() == null || dto.motivo().isBlank() ? null : dto.motivo().trim();
+        if (motivo == null) {
+            throw new IllegalArgumentException("Informe o motivo do cancelamento.");
+        }
+        Funcionario ator = usuarioLogado();
+
+        if (recebimento.getIdCaixa() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Recebimento sem caixa vinculado (registro antigo); o estorno exige o caixa do recebimento aberto.");
+        }
+        Caixa caixa = caixaRepository.findParaVenda(recebimento.getIdCaixa())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Caixa não encontrado"));
+        if (caixa.getStatus() != StatusCaixa.ABERTO) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "O caixa deste recebimento já foi fechado; não é possível cancelar o recebimento.");
+        }
+        Integer idCliente = recebimento.getCliente() == null ? null : recebimento.getCliente().getIdCliente();
+        if (idCliente == null) {
+            throw new IllegalStateException("Recebimento sem cliente: " + idRecebimento);
+        }
+        Cliente cliente = clienteRepository.findParaMovimentar(idCliente)
+                .orElseThrow(() -> new IllegalStateException("Cliente do recebimento não encontrado: " + idCliente));
+
+        BigDecimal valor = recebimento.getTotal() == null ? BigDecimal.ZERO : recebimento.getTotal();
+        BigDecimal saldoAnterior = cliente.getSaldoDevedor() == null ? BigDecimal.ZERO : cliente.getSaldoDevedor();
+        BigDecimal saldoPosterior = saldoAnterior.add(valor);
+        cliente.setSaldoDevedor(saldoPosterior);
+        clienteRepository.save(cliente);
+
+        recebimento.setStatus(StatusVenda.CANCELADA);
+        recebimento.setCanceladoEm(LocalDateTime.now());
+        recebimento.setFuncionarioCancelamento(ator);
+        recebimento.setMotivoCancelamento(motivo);
+        eventoRepository.save(recebimento);
+
+        List<EventoPagamento> pagamentos = eventoPagamentoRepository.findDivisaoDaVenda(idRecebimento);
+        FormaPagamento forma = pagamentos.isEmpty() ? null : pagamentos.get(0).getFormaPagamento();
+
+        logger.info("fiado_recebimento_cancelado idEvento={} idCliente={} idCaixa={} idFuncionario={} valor={}"
+                        + " saldoAnterior={} saldoPosterior={}",
+                idRecebimento, idCliente, caixa.getIdCaixa(), ator.getIdFuncionario(), valor, saldoAnterior,
+                saldoPosterior);
+
+        Funcionario autor = recebimento.getFuncionario();
+        return new RecebimentoFiadoDTO(recebimento.getIdEvento(), idCliente, cliente.getNome(), valor,
+                forma == null ? null : forma.getCodigo(),
+                forma == null ? recebimento.getFormaPagamento() : forma.getDescricao(),
+                caixa.getIdCaixa(), autor == null ? null : autor.getIdFuncionario(),
+                autor == null ? null : autor.getNomeUsuario(), recebimento.getDescricao(),
+                recebimento.getDataHoraEvento(), saldoAnterior, saldoPosterior, StatusVenda.CANCELADA.name(),
+                recebimento.getCanceladoEm(), ator.getIdFuncionario(), ator.getNomeUsuario(), motivo);
     }
 
     /** Código exato (DINHEIRO, PIX...) ou o texto antigo do front; FIADO (gera saldo devedor) não serve. */

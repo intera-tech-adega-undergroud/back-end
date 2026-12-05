@@ -269,4 +269,114 @@ class FiadoPaymentTest {
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         nothingWasWritten();
     }
+
+    // ---- D-W: estorno de recebimento ----
+
+    private Evento receipt(int id, TipoEvento type, StatusVenda status, Integer idCaixa) {
+        Evento e = new Evento();
+        e.setIdEvento(id);
+        e.setTipo(type);
+        e.setStatus(status);
+        e.setCliente(client);
+        e.setFuncionario(joao);
+        e.setTotal(new BigDecimal("30.00"));
+        e.setDescricao("pagou parte");
+        e.setFormaPagamento("Dinheiro");
+        if (idCaixa != null) {
+            org.springframework.test.util.ReflectionTestUtils.setField(e, "idCaixa", idCaixa);
+        }
+        when(events.findParaCancelar(id)).thenReturn(Optional.of(e));
+        return e;
+    }
+
+    private static com.intera.adegaunderground.dto.CancelarRecebimentoDTO reason(String motivo) {
+        return new com.intera.adegaunderground.dto.CancelarRecebimentoDTO(motivo);
+    }
+
+    @Test
+    void cancellingAReceiptMarksItCancelledAndGivesTheDebtBack() {
+        Funcionario junior = new Funcionario();
+        junior.setIdFuncionario(3);
+        junior.setNomeUsuario("Junior");
+        junior.setEmail("junior@adega.com");
+        when(employees.findByEmail("junior@adega.com")).thenReturn(Optional.of(junior));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("junior@adega.com", null, List.of()));
+        client.setSaldoDevedor(new BigDecimal("70.00"));
+        Evento e = receipt(500, TipoEvento.RECEBIMENTO, StatusVenda.CONCLUIDA, 7);
+        register(7, 4, StatusCaixa.ABERTO);
+        EventoPagamento cash = new EventoPagamento();
+        FormaPagamento dinheiro = forms.findByCodigoAndAtivoTrue("DINHEIRO").orElseThrow();
+        cash.setFormaPagamento(dinheiro);
+        when(payments.findDivisaoDaVenda(500)).thenReturn(List.of(cash));
+
+        RecebimentoFiadoDTO dto = service.cancelar(500, reason("  valor errado  "));
+
+        InOrder locks = inOrder(events, registers, clients);
+        locks.verify(events).findParaCancelar(500);
+        locks.verify(registers).findParaVenda(7);
+        locks.verify(clients).findParaMovimentar(1);
+        assertEquals(0, new BigDecimal("100.00").compareTo(client.getSaldoDevedor()));
+        verify(clients).save(client);
+        assertEquals(StatusVenda.CANCELADA, e.getStatus());
+        assertNotNull(e.getCanceladoEm());
+        assertSame(junior, e.getFuncionarioCancelamento());
+        assertEquals("valor errado", e.getMotivoCancelamento());
+        verify(events).save(e);
+        verify(payments, never()).save(any());
+
+        assertEquals(500, dto.idRecebimento());
+        assertEquals("CANCELADA", dto.status());
+        assertEquals(new BigDecimal("30.00"), dto.valor());
+        assertEquals("DINHEIRO", dto.formaPagamento());
+        assertEquals(4, dto.idFuncionario());
+        assertEquals(3, dto.idFuncionarioCancelamento());
+        assertEquals("Junior", dto.funcionarioCancelamento());
+        assertEquals("valor errado", dto.motivoCancelamento());
+        assertEquals(0, new BigDecimal("70.00").compareTo(dto.saldoAnterior()));
+        assertEquals(0, new BigDecimal("100.00").compareTo(dto.saldoDevedor()));
+    }
+
+    @Test
+    void onlyCompletedReceiptsInAnOpenRegisterCanBeCancelled() {
+        receipt(501, TipoEvento.VENDA, StatusVenda.CONCLUIDA, 7);
+        assertThrows(IllegalArgumentException.class, () -> service.cancelar(501, reason("x")));
+
+        receipt(502, TipoEvento.RECEBIMENTO, StatusVenda.CANCELADA, 7);
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(ResponseStatusException.class, () -> service.cancelar(502, reason("x"))).getStatusCode());
+
+        receipt(503, TipoEvento.RECEBIMENTO, StatusVenda.CONCLUIDA, 8);
+        register(8, 4, StatusCaixa.FECHADO);
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(ResponseStatusException.class, () -> service.cancelar(503, reason("x"))).getStatusCode());
+
+        receipt(504, TipoEvento.RECEBIMENTO, StatusVenda.CONCLUIDA, null);   // registro antigo sem caixa
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(ResponseStatusException.class, () -> service.cancelar(504, reason("x"))).getStatusCode());
+
+        when(events.findParaCancelar(999)).thenReturn(Optional.empty());
+        assertEquals(HttpStatus.NOT_FOUND,
+                assertThrows(ResponseStatusException.class, () -> service.cancelar(999, reason("x"))).getStatusCode());
+
+        receipt(505, TipoEvento.RECEBIMENTO, StatusVenda.CONCLUIDA, 7);
+        register(7, 4, StatusCaixa.ABERTO);
+        assertThrows(IllegalArgumentException.class, () -> service.cancelar(505, reason("   ")));
+
+        verify(clients, never()).findParaMovimentar(anyInt());
+        verify(clients, never()).save(any());
+        verify(events, never()).save(any());
+    }
+
+    @Test
+    void anyUserCanCancelEvenInSomeoneElsesRegister() {
+        // O recebimento é do João (4), no caixa do funcionário 9; o João cancela sem caixa_abrir_fechar.
+        receipt(506, TipoEvento.RECEBIMENTO, StatusVenda.CONCLUIDA, 9);
+        register(9, 9, StatusCaixa.ABERTO);
+        when(payments.findDivisaoDaVenda(506)).thenReturn(List.of());
+
+        RecebimentoFiadoDTO dto = service.cancelar(506, reason("cliente errado"));
+        assertEquals("CANCELADA", dto.status());
+        assertEquals("Dinheiro", dto.formaPagamentoDescricao());
+    }
 }

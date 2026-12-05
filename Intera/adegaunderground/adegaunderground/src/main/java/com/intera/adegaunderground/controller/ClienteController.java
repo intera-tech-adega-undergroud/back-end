@@ -1,7 +1,10 @@
 package com.intera.adegaunderground.controller;
 
+import com.intera.adegaunderground.dto.ExtratoFiadoDTO;
 import com.intera.adegaunderground.entity.Cliente;
 import com.intera.adegaunderground.repository.ClienteRepository;
+import com.intera.adegaunderground.service.ExtratoFiadoService;
+import org.springframework.format.annotation.DateTimeFormat;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -9,6 +12,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -17,6 +21,21 @@ public class ClienteController {
 
     @Autowired
     private ClienteRepository clienteRepository;
+
+    @Autowired
+    private ExtratoFiadoService extratoFiadoService;
+
+    /**
+     * Extrato de fiado do cliente (D-U): vendas fiado, recebimentos e devoluções em fiado com saldo corrido.
+     * Datas AAAA-MM-DD opcionais (padrão: tudo). Permissão vendas_registrar (a mesma de /fiados/**).
+     */
+    @GetMapping("/{id:\\d+}/fiado")
+    public ResponseEntity<ExtratoFiadoDTO> extratoFiado(
+            @PathVariable Integer id,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim) {
+        return ResponseEntity.ok(extratoFiadoService.extrato(id, dataInicio, dataFim));
+    }
 
     @GetMapping
     public ResponseEntity<List<Cliente>> listarClientes() {

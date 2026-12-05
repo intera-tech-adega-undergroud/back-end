@@ -515,4 +515,52 @@ class CaixaServiceTest {
         assertEquals(77, m.getIdDevolucao());
         assertNull(service.registrarDevolucaoDinheiro(c, 42, new BigDecimal("1"), "total", junior).getIdDevolucao());
     }
+
+    // 016/D-V: o esperado vem só da view (que já soma o fiado em dinheiro); o back não soma de novo.
+    @Test
+    void closingUsesTheViewsExpectedOnceWithOrWithoutFiadoReceipts() {
+        Caixa c = openRegister(5);
+        when(registers.findParaFechar(5)).thenReturn(Optional.of(c));
+        // fundo 100 + vendas em dinheiro 200 + fiado em dinheiro 30 = 330 (calculado pela view).
+        when(registers.calcularValorEsperado(5)).thenReturn(new BigDecimal("330.00"));
+
+        Caixa fechado = service.fechar(5, new FecharCaixaDTO(new BigDecimal("330.00"), null));
+
+        assertEquals(new BigDecimal("330.00"), fechado.getValorEsperado());
+        assertEquals(0, BigDecimal.ZERO.compareTo(fechado.getDiferenca()));
+        verify(registers, never()).resumo(anyInt());
+        verify(registers, never()).resumos(any());
+
+        // Caixa sem recebimento: mesma regra de antes (esperado da view, diferença = contado - esperado).
+        Caixa semFiado = openRegister(6);
+        when(registers.findParaFechar(6)).thenReturn(Optional.of(semFiado));
+        when(registers.calcularValorEsperado(6)).thenReturn(new BigDecimal("300.00"));
+        assertEquals(new BigDecimal("-5.00"),
+                service.fechar(6, new FecharCaixaDTO(new BigDecimal("295.00"), null)).getDiferenca());
+    }
+
+    @Test
+    void reportAndListingExposeTheFiadoReceiptsNextToTheSaleFields() {
+        loginWith("junior@adega.com", PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        Caixa c = registerOf(5, junior);
+        when(registers.findById(5)).thenReturn(Optional.of(c));
+        ResumoCaixa r = summary(5, "100.00");
+        when(r.getRecebimentosFiadoDinheiro()).thenReturn(new BigDecimal("30.00"));
+        when(r.getRecebimentosFiadoEletronicos()).thenReturn(new BigDecimal("20.00"));
+        when(registers.resumo(5)).thenReturn(Optional.of(r));
+
+        CaixaDTO caixa = service.relatorio(5).caixa();
+        assertEquals(new BigDecimal("100.00"), caixa.recebimentosDinheiro());
+        assertEquals(new BigDecimal("30.00"), caixa.recebimentosFiadoDinheiro());
+        assertEquals(new BigDecimal("20.00"), caixa.recebimentosFiadoEletronicos());
+
+        when(queries.findRegistersBefore(anyInt(), anyInt(), any(), any(), any(), any())).thenReturn(List.of(c));
+        when(registers.resumos(List.of(5))).thenReturn(List.of(r));
+        CaixaDTO row = service.listar(null, 20, null, null, null, null).content().get(0);
+        assertEquals(new BigDecimal("30.00"), row.recebimentosFiadoDinheiro());
+        assertEquals(new BigDecimal("20.00"), row.recebimentosFiadoEletronicos());
+
+        // Abertura e /caixas/abertos continuam sem resumo.
+        assertNull(CaixaDTO.de(c).recebimentosFiadoDinheiro());
+    }
 }

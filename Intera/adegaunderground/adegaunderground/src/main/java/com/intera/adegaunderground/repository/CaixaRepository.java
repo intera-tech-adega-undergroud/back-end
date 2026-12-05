@@ -56,14 +56,16 @@ public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
 
     boolean existsByResponsavelIdFuncionarioAndStatus(Integer idFuncionario, StatusCaixa status);
 
-    // Fórmula única do esperado, definida na view do banco (migration 006).
+    // Fórmula única do esperado, definida na view do banco (migration 006; a 016 soma o fiado recebido em dinheiro).
     @Query(value = "select valor_esperado_calculado from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
     BigDecimal calcularValorEsperado(@Param("id") Integer id);
 
     @Query(value = "select id_caixa as idCaixa, recebimentos_dinheiro as recebimentosDinheiro,"
             + " recebimentos_eletronicos as recebimentosEletronicos,"
             + " entradas_adicionais as entradasAdicionais, sangrias as sangrias,"
-            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado"
+            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado,"
+            + " recebimentos_fiado_dinheiro as recebimentosFiadoDinheiro,"
+            + " recebimentos_fiado_eletronicos as recebimentosFiadoEletronicos"
             + " from vw_caixa_resumo where id_caixa = :id", nativeQuery = true)
     Optional<ResumoCaixa> resumo(@Param("id") Integer id);
 
@@ -71,7 +73,9 @@ public interface CaixaRepository extends JpaRepository<Caixa, Integer> {
     @Query(value = "select id_caixa as idCaixa, recebimentos_dinheiro as recebimentosDinheiro,"
             + " recebimentos_eletronicos as recebimentosEletronicos,"
             + " entradas_adicionais as entradasAdicionais, sangrias as sangrias,"
-            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado"
+            + " devolucoes_dinheiro as devolucoesDinheiro, valor_esperado_calculado as valorEsperado,"
+            + " recebimentos_fiado_dinheiro as recebimentosFiadoDinheiro,"
+            + " recebimentos_fiado_eletronicos as recebimentosFiadoEletronicos"
             + " from vw_caixa_resumo where id_caixa in (:ids)", nativeQuery = true)
     List<ResumoCaixa> resumos(@Param("ids") Collection<Integer> ids);
 }

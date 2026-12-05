@@ -14,6 +14,9 @@ import java.util.List;
  * resumo vem nulo e {@code pagamentos} vazio. {@code totalDescontos} e {@code quantidadeVendasComDesconto}
  * (vendas CONCLUIDAS do caixa) acompanham o resumo: preenchidos no fechamento, no relatório e na listagem
  * paginada (zero quando não houve desconto); nulos na abertura e em /caixas/abertos.
+ * Desde a migration 016, {@code recebimentosDinheiro}/{@code recebimentosEletronicos} e {@code pagamentos} são só
+ * de vendas; o fiado recebido no caixa (não cancelado) vem em {@code recebimentosFiadoDinheiro} e
+ * {@code recebimentosFiadoEletronicos}. {@code valorEsperado} vem da view e já soma o fiado em dinheiro uma vez.
  */
 public record CaixaDTO(
         Integer id,
@@ -31,6 +34,8 @@ public record CaixaDTO(
         BigDecimal entradasAdicionais,
         BigDecimal sangrias,
         BigDecimal devolucoesDinheiro,
+        BigDecimal recebimentosFiadoDinheiro,
+        BigDecimal recebimentosFiadoEletronicos,
         BigDecimal totalDescontos,
         Long quantidadeVendasComDesconto,
         List<TotalFormaPagamentoDTO> pagamentos
@@ -57,6 +62,8 @@ public record CaixaDTO(
                 r == null ? null : r.getEntradasAdicionais(),
                 r == null ? null : r.getSangrias(),
                 r == null ? null : r.getDevolucoesDinheiro(),
+                r == null ? null : r.getRecebimentosFiadoDinheiro(),
+                r == null ? null : r.getRecebimentosFiadoEletronicos(),
                 d == null ? null : d.totalDescontos(),
                 d == null ? null : d.quantidadeVendasComDesconto(),
                 pagamentos

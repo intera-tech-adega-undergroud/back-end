@@ -242,4 +242,37 @@ class SecurityStatusCodesTest {
         verify(caixaService).listar("abc", 10, "FECHADO", java.time.LocalDate.of(2026, 12, 1),
                 java.time.LocalDate.of(2026, 12, 4), 4);
     }
+
+    // 016/D-V: fechamento e relatório expõem o fiado recebido no caixa, sem mexer nos campos de venda.
+    @Test
+    void closingAndReportCarryTheFiadoReceipts() throws Exception {
+        loginAs("junior@adega.com", true, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        Funcionario owner = new Funcionario();
+        owner.setIdFuncionario(3);
+        owner.setNomeUsuario("Junior");
+        com.intera.adegaunderground.repository.ResumoCaixa summary =
+                org.mockito.Mockito.mock(com.intera.adegaunderground.repository.ResumoCaixa.class);
+        when(summary.getRecebimentosDinheiro()).thenReturn(new BigDecimal("100.00"));
+        when(summary.getRecebimentosEletronicos()).thenReturn(new BigDecimal("40.00"));
+        when(summary.getRecebimentosFiadoDinheiro()).thenReturn(new BigDecimal("30.00"));
+        when(summary.getRecebimentosFiadoEletronicos()).thenReturn(new BigDecimal("20.00"));
+        when(caixaService.fechar(eq(5), any())).thenReturn(closedRegister(owner));
+        when(caixaService.resumo(5)).thenReturn(summary);
+        when(caixaService.totaisPorForma(5)).thenReturn(List.of());
+        CaixaDTO reportRegister = CaixaDTO.de(closedRegister(owner), summary, null, List.of());
+        when(caixaService.relatorio(5)).thenReturn(new RelatorioCaixaDTO(
+                reportRegister, null, 3, "Junior", List.of()));
+
+        mvc.perform(patch("/caixas/5/fechar").header("Authorization", "Bearer token-junior@adega.com")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"valorContado\":100}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recebimentosDinheiro").value(100.00))
+                .andExpect(jsonPath("$.recebimentosEletronicos").value(40.00))
+                .andExpect(jsonPath("$.recebimentosFiadoDinheiro").value(30.00))
+                .andExpect(jsonPath("$.recebimentosFiadoEletronicos").value(20.00));
+        mvc.perform(get("/caixas/5").header("Authorization", "Bearer token-junior@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.caixa.recebimentosFiadoDinheiro").value(30.00))
+                .andExpect(jsonPath("$.caixa.recebimentosFiadoEletronicos").value(20.00));
+    }
 }

@@ -148,7 +148,11 @@ public class SecurityConfig {
                             "/eventos/{id:\\d+}/devolucoes").hasAuthority(VENDAS_CANCELAR);
                     auth.requestMatchers(HttpMethod.GET, "/eventos", "/eventos/vendas-mes", "/eventos/faturamento-dia",
                             "/eventos/ranking-funcionarios", "/eventos/grafico-dashboard", "/itens-eventos").hasAuthority(VENDAS_HISTORICO);
+                    // D-W: estorno de recebimento de fiado, para qualquer usuário com vendas_cancelar (antes da regra de /fiados/**).
+                    auth.requestMatchers(HttpMethod.POST, "/fiados/recebimentos/*/cancelamento").hasAuthority(VENDAS_CANCELAR);
                     auth.requestMatchers("/eventos/fiados", "/fiados/**").hasAuthority(VENDAS_REGISTRAR);
+                    // D-U: extrato de fiado do cliente, mesma permissão de /fiados/** (antes da regra geral de /clientes/**).
+                    auth.requestMatchers(HttpMethod.GET, "/clientes/*/fiado").hasAuthority(VENDAS_REGISTRAR);
 
                     auth.requestMatchers(
                             "/clientes/**",

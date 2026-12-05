@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -167,5 +168,66 @@ class FiadoPaymentRoutesTest {
         pay(joao, body).andExpect(status().isConflict());
         pay(joao, body).andExpect(status().isForbidden());
         pay(joao, body).andExpect(status().isNotFound());
+    }
+
+    // ---- D-W ----
+
+    @Test
+    void cancellingAReceiptNeedsTheCancelPermission() throws Exception {
+        String seller = loginAs("joao@adega.com", PermissaoCodigo.VENDAS_REGISTRAR, PermissaoCodigo.CAIXA_ABRIR_FECHAR);
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", seller)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"errado\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"errado\"}"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(recebimentoFiadoService);
+    }
+
+    @Test
+    void cancellingAReceiptReturnsItCancelledWithTheNewBalance() throws Exception {
+        String manager = loginAs("junior@adega.com", PermissaoCodigo.VENDAS_CANCELAR);
+        when(recebimentoFiadoService.cancelar(eq(500), any())).thenReturn(new RecebimentoFiadoDTO(500, 1, "Carlos",
+                new BigDecimal("30.00"), "DINHEIRO", "Dinheiro", 7, 4, "João Victor", null,
+                LocalDateTime.of(2026, 12, 5, 18, 0), new BigDecimal("70.00"), new BigDecimal("100.00"), "CANCELADA",
+                LocalDateTime.of(2026, 12, 5, 19, 0), 3, "Junior", "valor errado"));
+
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", manager)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"valor errado\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idRecebimento").value(500))
+                .andExpect(jsonPath("$.status").value("CANCELADA"))
+                .andExpect(jsonPath("$.canceladoEm").value("2026-12-05T19:00:00"))
+                .andExpect(jsonPath("$.idFuncionarioCancelamento").value(3))
+                .andExpect(jsonPath("$.funcionarioCancelamento").value("Junior"))
+                .andExpect(jsonPath("$.motivoCancelamento").value("valor errado"))
+                .andExpect(jsonPath("$.saldoAnterior").value(70.00))
+                .andExpect(jsonPath("$.saldoDevedor").value(100.00));
+        verify(recebimentoFiadoService).cancelar(500,
+                new com.intera.adegaunderground.dto.CancelarRecebimentoDTO("valor errado"));
+    }
+
+    @Test
+    void invalidCancellationsAreRejected() throws Exception {
+        String manager = loginAs("junior@adega.com", PermissaoCodigo.VENDAS_CANCELAR);
+        for (String body : new String[]{"{}", "{\"motivo\":\"  \"}",
+                "{\"motivo\":\"" + "a".repeat(256) + "\"}"}) {
+            mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", manager)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(recebimentoFiadoService);
+
+        when(recebimentoFiadoService.cancelar(eq(500), any()))
+                .thenThrow(new IllegalArgumentException("não é um recebimento"))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "já foi cancelado"))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Recebimento não encontrado"));
+        String ok = "{\"motivo\":\"x\"}";
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", manager)
+                .contentType(MediaType.APPLICATION_JSON).content(ok)).andExpect(status().isBadRequest());
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", manager)
+                .contentType(MediaType.APPLICATION_JSON).content(ok)).andExpect(status().isConflict());
+        mvc.perform(post("/fiados/recebimentos/500/cancelamento").header("Authorization", manager)
+                .contentType(MediaType.APPLICATION_JSON).content(ok)).andExpect(status().isNotFound());
     }
 }

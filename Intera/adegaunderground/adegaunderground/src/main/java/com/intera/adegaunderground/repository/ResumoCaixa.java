@@ -11,4 +11,8 @@ public interface ResumoCaixa {
     BigDecimal getSangrias();
     BigDecimal getDevolucoesDinheiro();
     BigDecimal getValorEsperado();
+    /** Recebimentos de fiado não cancelados, em dinheiro (já somados no valor esperado pela view, migration 016). */
+    BigDecimal getRecebimentosFiadoDinheiro();
+    /** Recebimentos de fiado não cancelados, em forma eletrônica (fora da gaveta). */
+    BigDecimal getRecebimentosFiadoEletronicos();
 }
