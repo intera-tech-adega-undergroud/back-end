@@ -53,6 +53,18 @@ public class ItemEvento {
     @JoinColumn(name = "id_promocao")
     private Promocao promocao;
 
+    /**
+     * Custo unitário no momento da venda (020): fotografia gravada ao registrar a venda, nunca recalculada a partir
+     * do produto. null = sem custo confiável (venda antiga, produto sem custo, dose/drink, combo com componente sem
+     * custo). Fora do JSON (dado de margem).
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "custo_unitario", precision = 10, scale = 2)
+    private BigDecimal custoUnitario;
+
+    public BigDecimal getCustoUnitario() { return custoUnitario; }
+    public void setCustoUnitario(BigDecimal custoUnitario) { this.custoUnitario = custoUnitario; }
+
     public BigDecimal getPrecoCheio() { return precoCheio; }
     public void setPrecoCheio(BigDecimal precoCheio) { this.precoCheio = precoCheio; }
     public BigDecimal getDescontoPromocao() { return descontoPromocao; }

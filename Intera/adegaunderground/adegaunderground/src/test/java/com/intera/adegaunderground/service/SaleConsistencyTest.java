@@ -141,6 +141,26 @@ class SaleConsistencyTest {
     }
 
     @Test
+    void saleItemKeepsASnapshotOfTheProductCost() {
+        Produto product = product(CategoriaBebida.BEBIDA_UNIDADE);
+        product.setCustoUnitario(new BigDecimal("6.40"));
+        service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":2}]"));
+        product.setCustoUnitario(new BigDecimal("9.99"));   // mudar o produto depois não muda o item gravado
+        ArgumentCaptor<ItemEvento> captor = ArgumentCaptor.forClass(ItemEvento.class);
+        verify(items).save(captor.capture());
+        assertEquals(new BigDecimal("6.40"), captor.getValue().getCustoUnitario());
+    }
+
+    @Test
+    void saleItemWithoutProductCostHasNullCost() {
+        product(CategoriaBebida.BEBIDA_UNIDADE);
+        service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":1}]"));
+        ArgumentCaptor<ItemEvento> captor = ArgumentCaptor.forClass(ItemEvento.class);
+        verify(items).save(captor.capture());
+        assertNull(captor.getValue().getCustoUnitario());
+    }
+
+    @Test
     void zeroAndNegativeQuantitiesAreRejectedBeforeStockChanges() {
         for (int quantity : List.of(0, -1)) {
             assertThrows(IllegalArgumentException.class, () -> service.salvarVenda(

@@ -370,9 +370,10 @@ public class EventoService {
                             .toString();
 
             List<EventoComboItem> composicao = new ArrayList<>();
+            List<Combo> itensCombo = List.of();
             if (categoria.equals("COMBO")) {
 
-                List<Combo> itensCombo =
+                itensCombo =
                         comboRepository.findByProdutoPai(produto);
                 if (itensCombo.isEmpty()) {
                     throw new IllegalArgumentException("Combo sem componentes cadastrados: " + produto.getIdProduto());
@@ -421,6 +422,8 @@ public class EventoService {
             item.setSubtotalItem(preco.precoUnitario().multiply(quantidade).setScale(2, RoundingMode.HALF_UP));
             item.setDescontoPromocao(preco.descontoPorUnidade().multiply(quantidade).setScale(2, RoundingMode.HALF_UP));
             item.setPromocao(preco.promocao());
+            // Fotografia do custo (020): lida agora, com o produto travado; nunca recalculada depois.
+            item.setCustoUnitario(CustoItemVenda.custoUnitario(produto, itensCombo));
 
             if (composicao.isEmpty()) {
                 itemEventoRepository.save(item);
