@@ -308,6 +308,10 @@ public class EventoService {
             autorizadorDoDesconto();
         }
         BigDecimal total = subtotal.subtract(desconto.valor());
+        // Total final (após promoções e desconto manual) precisa ser positivo; nada foi gravado até aqui.
+        if (total.signum() <= 0) {
+            throw new IllegalArgumentException("O total da venda deve ser maior que zero.");
+        }
         List<ParcelaPagamento> parcelas = planejarPagamentos(dto, total);
         BigDecimal valorFiado = calcularValorFiado(dto, parcelas, total);
         boolean pago = valorFiado.signum() == 0;

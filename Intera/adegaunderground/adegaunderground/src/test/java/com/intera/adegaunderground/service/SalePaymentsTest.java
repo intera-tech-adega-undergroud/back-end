@@ -211,6 +211,25 @@ class SalePaymentsTest {
     }
 
     @Test
+    void fixedDiscountEqualToSubtotalLeavingZeroTotalIsRejectedBeforeSaving() {
+        // Subtotal 2 × 50,00 = 100,00; desconto de R$ 100,00 zera o total.
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.salvarVenda(sale(
+                ",\"descontoTipo\":\"VALOR\",\"descontoValor\":100.00", true, "PIX")));
+
+        assertEquals("O total da venda deve ser maior que zero.", ex.getMessage());
+        verifyNoInteractions(events, items, payments);
+    }
+
+    @Test
+    void hundredPercentDiscountIsRejectedBeforeSaving() {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.salvarVenda(sale(
+                ",\"descontoTipo\":\"PERCENTUAL\",\"descontoValor\":100", true, "PIX")));
+
+        assertEquals("O total da venda deve ser maior que zero.", ex.getMessage());
+        verifyNoInteractions(events, items, payments);
+    }
+
+    @Test
     void discountValueWithoutTypeIsRejected() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.salvarVenda(sale(",\"descontoValor\":5", true, "PIX")));

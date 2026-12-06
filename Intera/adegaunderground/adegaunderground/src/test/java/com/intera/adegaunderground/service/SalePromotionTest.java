@@ -209,13 +209,26 @@ class SalePromotionTest {
 
     @Test
     void stockDeductionIsTheSameWithOrWithoutPromotion() {
-        vigentes(promo(3, AlvoPromocao.PRODUTO, beer, null, "PERCENTUAL", "100"));
+        vigentes(promo(3, AlvoPromocao.PRODUTO, beer, null, "PERCENTUAL", "10"));
 
         Evento e = service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":2}]", ""));
 
-        assertEquals(new BigDecimal("0.00"), e.getTotal());
+        // 2 × 8,99 (9,99 com 10% de promoção); a baixa de estoque não depende do preço.
+        assertEquals(new BigDecimal("17.98"), e.getTotal());
         assertEquals(98, beer.getQtdUnidade());
         verify(ledger).registrarEstoque(beer, TipoMovimentoEstoque.VENDA, -2, 100, 50, 1);
+    }
+
+    @Test
+    void promotionThatLeavesZeroTotalIsRejectedAndNothingIsSaved() {
+        vigentes(promo(3, AlvoPromocao.PRODUTO, beer, null, "PERCENTUAL", "100"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":2}]", "")));
+
+        assertEquals("O total da venda deve ser maior que zero.", ex.getMessage());
+        verifyNoInteractions(events, items, ledger);
+        assertEquals(100, beer.getQtdUnidade());
     }
 
     @Test
