@@ -833,4 +833,118 @@ class ProductAndBottleRoutesTest {
                         .content("{\"tipo\":\"AJUSTE\",\"quantidade\":-50,\"motivo\":\"Contagem\"}"))
                 .andExpect(status().isConflict());
     }
+
+    // ---- Dose (BEBIDA_FRACIONADA) ligada à garrafa de origem ----
+
+    private Produto bottle(int id, com.intera.adegaunderground.entity.CategoriaBebida type, int volumeMl) {
+        Produto p = new Produto();
+        p.setIdProduto(id);
+        p.setNome("Vodka Smirnoff");
+        p.setAtivo(true);
+        p.setVolumeMl(volumeMl);
+        com.intera.adegaunderground.entity.Categoria c = new com.intera.adegaunderground.entity.Categoria();
+        c.setCategoria(type);
+        p.setCategoria(c);
+        when(produtoRepository.findById(id)).thenReturn(Optional.of(p));
+        return p;
+    }
+
+    private void fractionalCategoryExists() {
+        com.intera.adegaunderground.entity.Categoria c = new com.intera.adegaunderground.entity.Categoria();
+        c.setCategoria(com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_FRACIONADA);
+        when(categoriaRepository.findByCategoria(com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_FRACIONADA))
+                .thenReturn(c);
+    }
+
+    private static String doseBody(String price, int volumeMl, String extra) {
+        return "{\"nome\":\"Dose Vodka\",\"preco\":" + price + ",\"embalagem\":\"ND\",\"volumeMl\":" + volumeMl
+                + ",\"qtdMinima\":0,\"qtdUnidade\":0,\"categoria\":\"BEBIDA_FRACIONADA\"" + extra + "}";
+    }
+
+    @Test
+    void postCreatesADoseLinkedToItsBottle() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        fractionalCategoryExists();
+        Produto vodka = bottle(4, com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE, 998);
+        when(estoqueService.cadastrar(any(Produto.class))).thenAnswer(i -> i.getArgument(0));
+
+        create(editor, doseBody("8.00", 50, ",\"idProdutoPai\":4"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.embalagem").value("ND"))
+                .andExpect(jsonPath("$.produtoPai.idProduto").value(4));
+
+        org.mockito.ArgumentCaptor<Produto> saved = org.mockito.ArgumentCaptor.forClass(Produto.class);
+        verify(estoqueService).cadastrar(saved.capture());
+        org.junit.jupiter.api.Assertions.assertSame(vodka, saved.getValue().getProdutoPai());
+    }
+
+    @Test
+    void postRejectsDoseWithoutBottleWithWrongBottleOrLargerThanTheBottle() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        fractionalCategoryExists();
+        bottle(4, com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE, 998);
+        bottle(9, com.intera.adegaunderground.entity.CategoriaBebida.DIVERSOS, 500);
+        stored(2, true); // cadastra a categoria BEBIDA_UNIDADE usada pelo productBody
+
+        create(editor, doseBody("8.00", 50, ""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message")
+                        .value("Dose (BEBIDA_FRACIONADA) precisa da garrafa de origem: informe idProdutoPai."));
+        create(editor, doseBody("8.00", 50, ",\"idProdutoPai\":9"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message")
+                        .value("Garrafa de origem precisa ser da categoria BEBIDA_UNIDADE: Vodka Smirnoff."));
+        create(editor, doseBody("8.00", 1000, ",\"idProdutoPai\":4"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "Volume da dose (1000 ml) não pode ser maior que o volume da garrafa de origem (998 ml)."));
+        create(editor, productBody(",\"idProdutoPai\":4"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "Garrafa de origem (idProdutoPai) só pode ser informada para BEBIDA_FRACIONADA."));
+        verifyNoInteractions(estoqueService);
+    }
+
+    @Test
+    void putLinksTheDoseToTheBottle() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        fractionalCategoryExists();
+        Produto vodka = bottle(4, com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE, 998);
+        Produto dose = stored(2, true);
+
+        put("/produtos/2", editor, doseBody("12.50", 50, ",\"idProdutoPai\":4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.produtoPai.idProduto").value(4));
+        org.junit.jupiter.api.Assertions.assertSame(vodka, dose.getProdutoPai());
+    }
+
+    @Test
+    void putRejectsADoseLargerThanTheBottle() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        fractionalCategoryExists();
+        bottle(4, com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE, 998);
+        stored(2, true);
+
+        put("/produtos/2", editor, doseBody("12.50", 1000, ",\"idProdutoPai\":4"))
+                .andExpect(status().isBadRequest());
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void paginatedStockExposesTheBottleOfTheDose() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        Produto vodka = bottle(4, com.intera.adegaunderground.entity.CategoriaBebida.BEBIDA_UNIDADE, 998);
+        Produto dose = stored(2, true);
+        dose.setProdutoPai(vodka);
+        when(pagination.findStock(null, 5, "", false)).thenReturn(new com.intera.adegaunderground.dto.CursorPage<>(
+                List.of(com.intera.adegaunderground.dto.StockProductDTO.from(dose),
+                        com.intera.adegaunderground.dto.StockProductDTO.from(vodka)), null, false, 5));
+
+        mvc.perform(get("/produtos/paginados").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].idProdutoPai").value(4))
+                .andExpect(jsonPath("$.content[0].nomeProdutoPai").value("Vodka Smirnoff"))
+                .andExpect(jsonPath("$.content[0].volumeMlProdutoPai").value(998))
+                .andExpect(jsonPath("$.content[1].idProdutoPai").value(nullValue()));
+    }
 }

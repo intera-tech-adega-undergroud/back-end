@@ -94,8 +94,13 @@ public class ProdutoController {
         return produtoRepository.findById(id)
                 .map(produtoExistente -> {
                     Categoria categoria = findCategory(produto);
+                    Produto garrafaOrigem = resolverGarrafaOrigem(produto, id);
                     String imagem = produto.imagem() == null ? null : validarImagem(produto.imagem());
                     aplicarAtivo(produtoExistente, produto.ativo());
+                    // Só a dose recebe o vínculo pela API; nas demais categorias o vínculo atual é mantido.
+                    if (garrafaOrigem != null) {
+                        produtoExistente.setProdutoPai(garrafaOrigem);
+                    }
                     produtoExistente.setNome(produto.nome());
                     if (produtoExistente.getPreco() == null
                             || produtoExistente.getPreco().compareTo(produto.preco()) != 0) {
@@ -127,9 +132,11 @@ public class ProdutoController {
     public ResponseEntity<?> cadastrar(@Valid @RequestBody ProdutoRequestDTO produto) {
 
         Categoria categoria = findCategory(produto);
+        Produto garrafaOrigem = resolverGarrafaOrigem(produto, null);
         String imagem = produto.imagem() == null ? null : validarImagem(produto.imagem());
 
         Produto novoProduto = new Produto();
+        novoProduto.setProdutoPai(garrafaOrigem);
 
         novoProduto.setAtivo(true);
         novoProduto.setEmbalagem(produto.embalagem());
@@ -209,6 +216,49 @@ public class ProdutoController {
             throw new IllegalArgumentException("Produtos fracionados e drinks precisam de volume maior que zero.");
         }
         return categoria;
+    }
+
+    /**
+     * Garrafa de origem da dose (Produto.produtoPai). BEBIDA_FRACIONADA exige idProdutoPai de uma garrafa
+     * existente, ativa, BEBIDA_UNIDADE, com volume > 0 e não menor que a dose. Nas outras categorias o campo é
+     * recusado (null = nada a aplicar). Roda antes de qualquer alteração no produto. {@code idProprio}: id no PUT.
+     */
+    private Produto resolverGarrafaOrigem(ProdutoRequestDTO produto, Integer idProprio) {
+        Integer idPai = produto.idProdutoPai();
+        if (produto.categoria() != CategoriaBebida.BEBIDA_FRACIONADA) {
+            if (idPai != null) {
+                throw new IllegalArgumentException(
+                        "Garrafa de origem (idProdutoPai) só pode ser informada para BEBIDA_FRACIONADA.");
+            }
+            return null;
+        }
+        if (idPai == null) {
+            throw new IllegalArgumentException(
+                    "Dose (BEBIDA_FRACIONADA) precisa da garrafa de origem: informe idProdutoPai.");
+        }
+        if (idPai.equals(idProprio)) {
+            throw new IllegalArgumentException("A dose não pode ser a sua própria garrafa de origem.");
+        }
+        Produto garrafa = produtoRepository.findById(idPai)
+                .orElseThrow(() -> new IllegalArgumentException("Garrafa de origem não encontrada: " + idPai + "."));
+        if (Boolean.FALSE.equals(garrafa.getAtivo())) {
+            throw new IllegalArgumentException(
+                    "Garrafa de origem está excluída (inativa): " + garrafa.getNome() + ". Reative-a ou escolha outra.");
+        }
+        if (garrafa.getCategoria() == null
+                || garrafa.getCategoria().getCategoria() != CategoriaBebida.BEBIDA_UNIDADE) {
+            throw new IllegalArgumentException(
+                    "Garrafa de origem precisa ser da categoria BEBIDA_UNIDADE: " + garrafa.getNome() + ".");
+        }
+        if (garrafa.getVolumeMl() == null || garrafa.getVolumeMl() <= 0) {
+            throw new IllegalArgumentException(
+                    "Garrafa de origem precisa ter volume (volumeMl) maior que zero: " + garrafa.getNome() + ".");
+        }
+        if (produto.volumeMl() > garrafa.getVolumeMl()) {
+            throw new IllegalArgumentException("Volume da dose (" + produto.volumeMl()
+                    + " ml) não pode ser maior que o volume da garrafa de origem (" + garrafa.getVolumeMl() + " ml).");
+        }
+        return garrafa;
     }
 
     /**

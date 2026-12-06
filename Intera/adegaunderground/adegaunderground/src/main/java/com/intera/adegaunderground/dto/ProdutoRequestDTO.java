@@ -20,6 +20,9 @@ public record ProdutoRequestDTO(
         /** Só no PUT: true reativa (produtos_criar); false exclui (exige produtos_excluir). Ausente = mantém. */
         Boolean ativo,
         /** Custo unitário (≥ 0, até 2 casas). POST: ausente ou null = sem custo. PUT: ausente = mantém; null = limpa. */
-        @Valid DecimalInformado custoUnitario
+        @Valid DecimalInformado custoUnitario,
+        /** Garrafa de origem (BEBIDA_UNIDADE) da dose. Obrigatório em BEBIDA_FRACIONADA; recusado nas demais
+         *  categorias (vínculo já existente em drinks/combos do seed é mantido no PUT). */
+        Integer idProdutoPai
 ) {
 }
