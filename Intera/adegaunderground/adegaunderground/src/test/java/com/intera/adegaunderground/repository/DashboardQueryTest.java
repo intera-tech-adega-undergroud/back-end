@@ -78,6 +78,25 @@ class DashboardQueryTest {
         compiles(DashboardQueryRepository.PAYMENTS_JPQL, TotalFormaPagamentoDTO.class);
         compiles(DashboardQueryRepository.RETURNS_JPQL, BigDecimal.class);
         compiles(DashboardQueryRepository.CANCELLED_JPQL, Long.class);
+        compiles(DashboardQueryRepository.SALES_COST_JPQL, Object[].class);
+        compiles(DashboardQueryRepository.RETURNS_COST_JPQL, Object[].class);
+    }
+
+    /**
+     * RETURNS_COST_JPQL junta DevolucaoItem com ItemEvento por (idEvento, idProduto). Isso só não duplica valores
+     * porque essa é a chave de ItemEvento (PK (id_evento, id_produto) no banco; o registro de venda soma linhas
+     * repetidas do mesmo produto). Se a chave mudar, a junção precisa passar a usar o item exato.
+     */
+    @Test
+    void returnsCostJoinReliesOnItemEventoKeyBeingSaleAndProduct() {
+        jakarta.persistence.metamodel.EntityType<com.intera.adegaunderground.entity.ItemEvento> item =
+                sessionFactory.getMetamodel().entity(com.intera.adegaunderground.entity.ItemEvento.class);
+
+        org.junit.jupiter.api.Assertions.assertEquals(Set.of("evento", "produto"),
+                item.getIdClassAttributes().stream()
+                        .map(jakarta.persistence.metamodel.Attribute::getName)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "A chave de ItemEvento mudou: revise a junção de DashboardQueryRepository.RETURNS_COST_JPQL");
     }
 
     @Test

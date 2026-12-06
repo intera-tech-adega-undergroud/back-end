@@ -111,6 +111,39 @@ public class DashboardQueryRepository {
             + " WHERE d.criadoEm >= :start AND d.criadoEm < :end"
             + " GROUP BY f.idFuncionario, f.nomeUsuario, f.ativo";
 
+    /**
+     * Receita do item com o desconto da venda rateado pelo subtotal (venda sem subtotal: fator 1). Item antigo sem
+     * subtotal gravado: preço gravado × quantidade.
+     */
+    private static final String RECEITA_ITEM = "COALESCE(i.subtotalItem, i.precoUnitario * i.quantidade)"
+            + " * (CASE WHEN e.subtotal IS NOT NULL AND e.subtotal > 0 THEN e.total / e.subtotal ELSE 1 END)";
+
+    /**
+     * Custo dos itens vendidos (lucro bruto): [receita, receita dos itens com custo, Σ custo × quantidade dos itens
+     * com custo, itens sem custo, linhas]. Mesmo período/escopo do faturamento (data e caixa da venda).
+     */
+    public static final String SALES_COST_JPQL = "SELECT COALESCE(SUM(" + RECEITA_ITEM + "), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NOT NULL THEN " + RECEITA_ITEM + " ELSE 0 END), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NOT NULL THEN i.custoUnitario * i.quantidade ELSE 0 END), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NULL THEN 1 ELSE 0 END), 0),"
+            + " COUNT(i)"
+            + " FROM ItemEvento i JOIN i.evento e WHERE " + VENDAS_VALIDAS;
+
+    /**
+     * Itens devolvidos no período (data e caixa DA DEVOLUÇÃO, como o faturamento), com o custo do item ORIGINAL da
+     * venda (snapshot): [valor devolvido, valor dos itens com custo, Σ custo × quantidade devolvida, itens sem custo,
+     * linhas, quantidade devolvida].
+     */
+    public static final String RETURNS_COST_JPQL = "SELECT COALESCE(SUM(di.valor), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NOT NULL THEN di.valor ELSE 0 END), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NOT NULL THEN i.custoUnitario * di.quantidade ELSE 0 END), 0),"
+            + " COALESCE(SUM(CASE WHEN i.custoUnitario IS NULL THEN 1 ELSE 0 END), 0),"
+            + " COUNT(di), COALESCE(SUM(di.quantidade), 0)"
+            + " FROM DevolucaoItem di JOIN di.devolucao d"
+            + " JOIN ItemEvento i ON i.evento.idEvento = d.idEvento AND i.produto.idProduto = di.idProduto"
+            + " WHERE d.criadoEm >= :start AND d.criadoEm < :end"
+            + " AND (:idCaixa IS NULL OR d.caixa.idCaixa = :idCaixa)";
+
     public static final String RESTOCK_JPQL = """
             SELECT p
             FROM Produto p
@@ -197,6 +230,20 @@ public class DashboardQueryRepository {
         return entityManager.createQuery(SELLER_RETURNS_JPQL, Object[].class)
                 .setParameter("start", start).setParameter("end", end)
                 .getResultList();
+    }
+
+    /** Linha de SALES_COST_JPQL. */
+    public Object[] custoVendido(LocalDateTime start, LocalDateTime end, Integer idCaixa) {
+        return entityManager.createQuery(SALES_COST_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getSingleResult();
+    }
+
+    /** Linha de RETURNS_COST_JPQL. */
+    public Object[] custoDevolvido(LocalDateTime start, LocalDateTime end, Integer idCaixa) {
+        return entityManager.createQuery(RETURNS_COST_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
+                .getSingleResult();
     }
 
     public List<Produto> precisamReposicao(Collection<CategoriaBebida> categorias) {

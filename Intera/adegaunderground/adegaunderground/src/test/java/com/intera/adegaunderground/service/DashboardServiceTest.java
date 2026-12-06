@@ -139,6 +139,47 @@ class DashboardServiceTest {
     }
 
     @Test
+    void summaryBringsNetItemsCoverageAndGrossProfitFromTheCostQueries() {
+        when(queries.vendas(any(), any(), any())).thenReturn(new Object[]{3L, new BigDecimal("100.00")});
+        when(queries.itens(any(), any(), any())).thenReturn(10L);
+        when(queries.devolucoes(any(), any(), any())).thenReturn(new BigDecimal("30.00"));
+        when(queries.custoVendido(any(), any(), any()))
+                .thenReturn(new Object[]{new BigDecimal("100.00"), new BigDecimal("100.00"), new BigDecimal("60.00"), 0L, 4L});
+        when(queries.custoDevolvido(any(), any(), any()))
+                .thenReturn(new Object[]{new BigDecimal("30.00"), new BigDecimal("30.00"), new BigDecimal("18.00"), 0L, 1L, 2L});
+
+        ResumoVendasDashboardDTO r = service.resumoVendas(null, null, null, null);
+
+        assertEquals(10, r.quantidadeItens());
+        assertEquals(8, r.quantidadeItensLiquida());
+        assertEquals(new BigDecimal("100.00"), r.coberturaCusto());
+        assertEquals(new BigDecimal("28.00"), r.lucroBrutoEstimado());   // 70 − (60 − 18)
+        verify(queries).custoVendido(DAY_START, NEXT_DAY, null);
+        verify(queries).custoDevolvido(DAY_START, NEXT_DAY, null);
+    }
+
+    @Test
+    void summaryWithAnItemWithoutCostHasPartialCoverageAndNoProfit() {
+        when(queries.vendas(any(), any(), any())).thenReturn(new Object[]{2L, new BigDecimal("80.00")});
+        when(queries.itens(any(), any(), any())).thenReturn(3L);
+        when(queries.custoVendido(any(), any(), any()))
+                .thenReturn(new Object[]{new BigDecimal("80.00"), new BigDecimal("60.00"), 30, 1, 2L});
+
+        ResumoVendasDashboardDTO r = service.resumoVendas(null, null, null, null);
+
+        assertEquals(3, r.quantidadeItensLiquida());
+        assertEquals(new BigDecimal("75.00"), r.coberturaCusto());
+        assertNull(r.lucroBrutoEstimado());
+    }
+
+    @Test
+    void summaryWithoutItemsHasNoCoverage() {
+        ResumoVendasDashboardDTO r = service.resumoVendas(null, null, null, null);
+        assertNull(r.coberturaCusto());
+        assertNull(r.lucroBrutoEstimado());
+    }
+
+    @Test
     void paymentDistributionKeepsCreditSeparateAndAddsUpToGross() {
         when(queries.vendas(any(), any(), any())).thenReturn(new Object[]{5L, new BigDecimal("200.00")});
         when(queries.formasPagamento(any(), any(), any())).thenReturn(List.of(

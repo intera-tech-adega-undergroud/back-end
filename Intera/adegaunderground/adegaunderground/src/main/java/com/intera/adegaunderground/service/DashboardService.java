@@ -96,12 +96,38 @@ public class DashboardService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         boolean porHora = inicio.equals(fim);
-        return new ResumoVendasDashboardDTO(aplicado, inicio, fim, bruto, devolucoes, bruto.subtract(devolucoes),
-                quantidadeVendas, queries.itens(start, end, caixa), queries.canceladas(start, end, caixa),
+        BigDecimal liquido = bruto.subtract(devolucoes);
+        long itens = queries.itens(start, end, caixa);
+        Object[] devolvidoRow = queries.custoDevolvido(start, end, caixa);
+        LucroBrutoEstimado.Movimento vendido = movimento(queries.custoVendido(start, end, caixa));
+        LucroBrutoEstimado.Movimento devolvido = movimento(devolvidoRow);
+        long unidadesDevolvidas = devolvidoRow == null || devolvidoRow.length < 6 || devolvidoRow[5] == null
+                ? 0 : ((Number) devolvidoRow[5]).longValue();
+        LucroBrutoEstimado.Resultado lucro = LucroBrutoEstimado.calcular(liquido, vendido, devolvido);
+        return new ResumoVendasDashboardDTO(aplicado, inicio, fim, bruto, devolucoes, liquido,
+                quantidadeVendas, itens, queries.canceladas(start, end, caixa),
                 formas, fiado, valor(queries.semDivisaoRegistrada(start, end, caixa)),
                 porHora ? ResumoVendasDashboardDTO.HORA : ResumoVendasDashboardDTO.DIA,
                 serie(inicio, fim, porHora, queries.serieVendas(start, end, caixa, porHora),
-                        queries.serieDevolucoes(start, end, caixa, porHora)));
+                        queries.serieDevolucoes(start, end, caixa, porHora)),
+                itens - unidadesDevolvidas, lucro.coberturaCusto(), lucro.lucroBrutoEstimado());
+    }
+
+    /** [valor, valor com custo, custo, itens sem custo, linhas, ...] → Movimento (linha ausente = vazio). */
+    private static LucroBrutoEstimado.Movimento movimento(Object[] row) {
+        if (row == null || row.length < 5) {
+            return LucroBrutoEstimado.Movimento.VAZIO;
+        }
+        return new LucroBrutoEstimado.Movimento(decimal(row[0]), decimal(row[1]), decimal(row[2]),
+                row[3] == null ? 0 : ((Number) row[3]).longValue(), row[4] == null ? 0 : ((Number) row[4]).longValue());
+    }
+
+    /** SUM com CASE pode vir como BigDecimal, inteiro ou double conforme o dialeto; null = 0. */
+    private static BigDecimal decimal(Object v) {
+        if (v == null) {
+            return BigDecimal.ZERO;
+        }
+        return v instanceof BigDecimal b ? b : new BigDecimal(v.toString());
     }
 
     public static final int LIMITE_MAIS_VENDIDOS_PADRAO = 10;
