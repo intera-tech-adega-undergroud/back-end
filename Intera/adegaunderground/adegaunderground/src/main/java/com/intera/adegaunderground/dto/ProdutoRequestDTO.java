@@ -2,6 +2,7 @@ package com.intera.adegaunderground.dto;
 
 import com.intera.adegaunderground.entity.CategoriaBebida;
 import com.intera.adegaunderground.entity.Embalagem;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
@@ -17,6 +18,8 @@ public record ProdutoRequestDTO(
         /** URL http/https da imagem (até 255, tamanho de tbl_produto.imagem). Ausente = mantém; "" = remove. */
         @Size(max = 255) String imagem,
         /** Só no PUT: true reativa (produtos_criar); false exclui (exige produtos_excluir). Ausente = mantém. */
-        Boolean ativo
+        Boolean ativo,
+        /** Custo unitário (≥ 0, até 2 casas). POST: ausente ou null = sem custo. PUT: ausente = mantém; null = limpa. */
+        @Valid DecimalInformado custoUnitario
 ) {
 }

@@ -170,9 +170,9 @@ class StockAndComboRoutesTest {
     void comboListKeepsTheOldFieldNames() throws Exception {
         String user = loginAs("joao@adega.com");
         StockProductDTO pai = new StockProductDTO(30, "Combo", new BigDecimal("89.90"), true, "OUTROS", 0, 0, 0, null,
-                new StockProductDTO.CategoryDTO(9, "COMBO"), null);
+                new StockProductDTO.CategoryDTO(9, "COMBO"), null, null);
         StockProductDTO filho = new StockProductDTO(5, "Vodka", new BigDecimal("50.00"), true, "GARRAFA", 1000, 2, 8,
-                null, new StockProductDTO.CategoryDTO(1, "BEBIDA_UNIDADE"), null);
+                null, new StockProductDTO.CategoryDTO(1, "BEBIDA_UNIDADE"), null, new BigDecimal("32.50"));
         when(comboService.listar()).thenReturn(List.of(new ComboLinhaDTO(pai, filho, 1)));
 
         mvc.perform(get("/combos").header("Authorization", user))

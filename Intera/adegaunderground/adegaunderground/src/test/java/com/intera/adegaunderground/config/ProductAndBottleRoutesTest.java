@@ -547,6 +547,158 @@ class ProductAndBottleRoutesTest {
                 .andExpect(jsonPath("$.ativo").value(true));
     }
 
+    // ---- Custo unitário (tbl_produto.custo_unitario, 010) ----
+
+    @Test
+    void createStoresTheUnitCostOrLeavesItEmpty() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        stored(2, true);
+        when(estoqueService.cadastrar(any(Produto.class))).thenAnswer(i -> i.getArgument(0));
+
+        mvc.perform(post("/produtos").header("Authorization", editor).contentType(MediaType.APPLICATION_JSON)
+                        .content(productBody(",\"custoUnitario\":7.35")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.custoUnitario").value(7.35));
+        verify(estoqueService).cadastrar(org.mockito.ArgumentMatchers.argThat(
+                p -> p.getCustoUnitario() != null && p.getCustoUnitario().compareTo(new BigDecimal("7.35")) == 0));
+
+        // Sem o campo e com null explícito: produto sem custo.
+        for (String extra : new String[]{"", ",\"custoUnitario\":null"}) {
+            mvc.perform(post("/produtos").header("Authorization", editor).contentType(MediaType.APPLICATION_JSON)
+                            .content(productBody(extra)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.custoUnitario").value(nullValue()));
+        }
+        verify(estoqueService, times(2)).cadastrar(org.mockito.ArgumentMatchers.argThat(p -> p.getCustoUnitario() == null));
+    }
+
+    @Test
+    void putWithoutTheCostKeepsItNullClearsItAndANumberReplacesIt() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, true);
+        p.setCustoUnitario(new BigDecimal("6.00"));
+
+        put("/produtos/2", editor, productBody(""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.custoUnitario").value(6.00));
+        org.junit.jupiter.api.Assertions.assertEquals(new BigDecimal("6.00"), p.getCustoUnitario());
+
+        put("/produtos/2", editor, productBody(",\"custoUnitario\":8.10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.custoUnitario").value(8.10));
+        org.junit.jupiter.api.Assertions.assertEquals(0, new BigDecimal("8.10").compareTo(p.getCustoUnitario()));
+
+        put("/produtos/2", editor, productBody(",\"custoUnitario\":null"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.custoUnitario").value(nullValue()));
+        org.junit.jupiter.api.Assertions.assertNull(p.getCustoUnitario());
+    }
+
+    @Test
+    void invalidUnitCostsAreRejected() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        Produto p = stored(2, true);
+        p.setCustoUnitario(new BigDecimal("6.00"));
+
+        for (String cost : new String[]{"-0.01", "-5", "1.234", "123456789.00", "\"abc\""}) {
+            String body = productBody(",\"custoUnitario\":" + cost);
+            mvc.perform(post("/produtos").header("Authorization", editor)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+            put("/produtos/2", editor, body).andExpect(status().isBadRequest());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(new BigDecimal("6.00"), p.getCustoUnitario());
+        verify(produtoRepository, never()).save(any());
+        verifyNoInteractions(estoqueService);
+    }
+
+    @Test
+    void paginatedStockListExposesTheUnitCostNextToTheLegacyPurchaseValue() throws Exception {
+        String viewer = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_VER);
+        Produto withCost = stored(1, true);
+        withCost.setCustoUnitario(new BigDecimal("7.35"));
+        withCost.setValorCompra(7);
+        Produto withoutCost = stored(2, true);
+        when(pagination.findStock(null, 5, "", false)).thenReturn(new com.intera.adegaunderground.dto.CursorPage<>(
+                List.of(com.intera.adegaunderground.dto.StockProductDTO.from(withCost),
+                        com.intera.adegaunderground.dto.StockProductDTO.from(withoutCost)), null, false, 5));
+
+        mvc.perform(get("/produtos/paginados").header("Authorization", viewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].custoUnitario").value(7.35))
+                .andExpect(jsonPath("$.content[0].valorCompra").value(7))
+                .andExpect(jsonPath("$.content[1].custoUnitario").value(nullValue()))
+                .andExpect(jsonPath("$.content[1].valorCompra").value(nullValue()));
+    }
+
+    // ---- Mensagem de JSON inválido: campo e valores aceitos ----
+
+    private org.springframework.test.web.servlet.ResultActions create(String auth, String body) throws Exception {
+        return mvc.perform(post("/produtos").header("Authorization", auth)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private static org.springframework.test.web.servlet.ResultMatcher noLeak() {
+        return result -> {
+            String body = result.getResponse().getContentAsString();
+            org.junit.jupiter.api.Assertions.assertFalse(body.contains("com.intera"), body);
+            org.junit.jupiter.api.Assertions.assertFalse(body.contains("tools.jackson"), body);
+            org.junit.jupiter.api.Assertions.assertFalse(body.contains("java."), body);
+            org.junit.jupiter.api.Assertions.assertFalse(body.contains("CAIXA") || body.contains("CERVEJA")
+                    || body.contains("doze reais"), body);
+        };
+    }
+
+    @Test
+    void invalidPackagingNamesTheFieldAndTheAcceptedValues() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        create(editor, productBody("").replace("\"GARRAFA\"", "\"CAIXA\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Valor inválido para \"embalagem\". Valores aceitos: ND, GARRAFA, LATA."))
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(noLeak());
+        verifyNoInteractions(estoqueService);
+    }
+
+    @Test
+    void invalidCategoryNamesTheFieldAndTheAcceptedValues() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        stored(2, true);
+        String body = productBody("").replace("\"BEBIDA_UNIDADE\"", "\"CERVEJA\"");
+        String expected = "Valor inválido para \"categoria\". Valores aceitos: "
+                + "BEBIDA_UNIDADE, BEBIDA_FRACIONADA, DIVERSOS, DRINK, COMBO.";
+        create(editor, body).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(expected)).andExpect(noLeak());
+        put("/produtos/2", editor, body).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(expected)).andExpect(noLeak());
+        verify(produtoRepository, never()).save(any());
+    }
+
+    @Test
+    void wrongTypeInPriceNamesTheField() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        for (String price : new String[]{"\"doze reais\"", "{}", "[1]", "true"}) {
+            create(editor, productBody("").replace("\"preco\":12.50", "\"preco\":" + price))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Valor inválido para \"preco\". Esperado um número."))
+                    .andExpect(noLeak());
+        }
+        verifyNoInteractions(estoqueService);
+    }
+
+    @Test
+    void malformedJsonKeepsTheGenericMessage() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        for (String body : new String[]{"{\"nome\":\"Heineken\",", "{nome:1}", "not json", ""}) {
+            create(editor, body)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Envie um corpo JSON válido com os campos e tipos esperados."))
+                    .andExpect(jsonPath("$.length()").value(2));
+        }
+        verifyNoInteractions(estoqueService);
+    }
+
     // ---- D-R: entrada, saldo inicial e perda/amostra/ajuste por unidade ----
 
     @Test

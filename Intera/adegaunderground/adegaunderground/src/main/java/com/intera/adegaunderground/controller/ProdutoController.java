@@ -112,6 +112,10 @@ public class ProdutoController {
                     if (produto.imagem() != null) {
                         produtoExistente.setImagem(imagem);
                     }
+                    // Ausente = mantém; null explícito = limpa; número = grava.
+                    if (produto.custoUnitario() != null) {
+                        produtoExistente.setCustoUnitario(produto.custoUnitario().valor());
+                    }
 
                     Produto atualizado = produtoRepository.save(produtoExistente);
                     return ResponseEntity.ok(atualizado);
@@ -136,6 +140,7 @@ public class ProdutoController {
         novoProduto.setQtdMinimo(produto.qtdMinima());
         novoProduto.setVolumeMl(produto.volumeMl());
         novoProduto.setImagem(imagem);
+        novoProduto.setCustoUnitario(produto.custoUnitario() == null ? null : produto.custoUnitario().valor());
 
         // D-R: quantidade inicial > 0 vira ENTRADA "Saldo inicial" no livro, na mesma transação.
         Produto novoProdutoResposta = estoqueService.cadastrar(novoProduto);

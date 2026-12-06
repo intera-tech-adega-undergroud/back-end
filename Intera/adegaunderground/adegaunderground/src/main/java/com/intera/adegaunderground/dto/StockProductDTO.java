@@ -15,7 +15,10 @@ public record StockProductDTO(
         Integer qtdUnidade,
         Integer valorCompra,
         CategoryDTO categoria,
-        String imagem
+        String imagem,
+        /** Custo unitário de compra (tbl_produto.custo_unitario, R$ com centavos); null quando não informado.
+         *  {@code valorCompra} (Integer, legado) continua por compatibilidade. */
+        BigDecimal custoUnitario
 ) {
 
     public record CategoryDTO(
@@ -47,7 +50,8 @@ public record StockProductDTO(
                                 ? null
                                 : categoria.getCategoria().name()
                 ),
-                produto.getImagem()
+                produto.getImagem(),
+                produto.getCustoUnitario()
         );
     }
 }

@@ -19,8 +19,13 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.exc.InvalidFormatException;
+import tools.jackson.databind.exc.MismatchedInputException;
+import tools.jackson.databind.exc.PropertyBindingException;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -52,7 +57,7 @@ public class GlobalExceptionHandler {
                 ? error.getStatusCode() : HttpStatus.BAD_REQUEST;
         String message;
         if (ex instanceof HttpMessageNotReadableException) {
-            message = "Envie um corpo JSON válido com os campos e tipos esperados.";
+            message = mensagemCorpoInvalido(ex);
         } else if (ex instanceof HttpRequestMethodNotSupportedException) {
             message = "Método HTTP não permitido para esta rota.";
         } else if (ex instanceof HttpMediaTypeNotSupportedException) {
@@ -72,6 +77,66 @@ public class GlobalExceptionHandler {
             response.headers(error.getHeaders());
         }
         return response.body(Map.of("timestamp", Instant.now().toString(), "message", message));
+    }
+
+    static final String CORPO_INVALIDO = "Envie um corpo JSON válido com os campos e tipos esperados.";
+
+    /**
+     * Valor com formato/tipo errado num campo (enum desconhecido, texto onde se espera número, etc.) vira
+     * {@code Valor inválido para "campo". ...}; para enum, lista os valores aceitos. JSON malformado (erro de
+     * sintaxe) e qualquer outro caso mantêm {@link #CORPO_INVALIDO}. Nunca expõe nome de classe nem o valor enviado.
+     */
+    static String mensagemCorpoInvalido(Throwable ex) {
+        for (Throwable causa = ex; causa != null; causa = causa.getCause()) {
+            if (causa instanceof MismatchedInputException erro && !(erro instanceof PropertyBindingException)) {
+                String campo = caminho(erro);
+                if (campo == null) {
+                    return CORPO_INVALIDO;
+                }
+                return "Valor inválido para \"" + campo + "\"." + dica(erro.getTargetType());
+            }
+            if (causa == causa.getCause()) {
+                break;
+            }
+        }
+        return CORPO_INVALIDO;
+    }
+
+    /** Caminho do campo no corpo, ex. {@code embalagem} ou {@code itens[0].quantidade}; null se não houver. */
+    private static String caminho(DatabindException erro) {
+        StringBuilder sb = new StringBuilder();
+        for (var ref : erro.getPath()) {
+            if (ref.getPropertyName() != null) {
+                if (!sb.isEmpty()) {
+                    sb.append('.');
+                }
+                sb.append(ref.getPropertyName());
+            } else if (ref.getIndex() >= 0) {
+                sb.append('[').append(ref.getIndex()).append(']');
+            }
+        }
+        return sb.isEmpty() || sb.charAt(0) == '[' ? null : sb.toString();
+    }
+
+    private static String dica(Class<?> tipo) {
+        if (tipo == null) {
+            return "";
+        }
+        if (tipo.isEnum()) {
+            return " Valores aceitos: " + Arrays.stream(tipo.getEnumConstants())
+                    .map(c -> ((Enum<?>) c).name())
+                    .collect(Collectors.joining(", ")) + ".";
+        }
+        if (Number.class.isAssignableFrom(tipo) || (tipo.isPrimitive() && tipo != boolean.class && tipo != char.class)) {
+            return " Esperado um número.";
+        }
+        if (tipo == Boolean.class || tipo == boolean.class) {
+            return " Esperado true ou false.";
+        }
+        if (tipo == String.class) {
+            return " Esperado um texto.";
+        }
+        return "";
     }
 
     @ExceptionHandler({DataIntegrityViolationException.class, ObjectOptimisticLockingFailureException.class})
