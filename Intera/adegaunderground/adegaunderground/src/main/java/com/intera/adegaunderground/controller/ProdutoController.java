@@ -210,10 +210,12 @@ public class ProdutoController {
         if (categoria == null) {
             throw new IllegalArgumentException("Categoria não cadastrada. Consulte GET /categorias.");
         }
-        if ((produto.categoria() == CategoriaBebida.BEBIDA_FRACIONADA
-                || produto.categoria() == CategoriaBebida.DRINK)
-                && produto.volumeMl() <= 0) {
-            throw new IllegalArgumentException("Produtos fracionados e drinks precisam de volume maior que zero.");
+        // volumeMl é opcional só em DRINK (o drink é definido pela composição); na dose precisa ser > 0.
+        if (produto.volumeMl() == null && produto.categoria() != CategoriaBebida.DRINK) {
+            throw new IllegalArgumentException("Informe o volume (volumeMl, em ml; use 0 quando não se aplica).");
+        }
+        if (produto.categoria() == CategoriaBebida.BEBIDA_FRACIONADA && produto.volumeMl() <= 0) {
+            throw new IllegalArgumentException("Dose (BEBIDA_FRACIONADA) precisa de volume (volumeMl) maior que zero.");
         }
         return categoria;
     }

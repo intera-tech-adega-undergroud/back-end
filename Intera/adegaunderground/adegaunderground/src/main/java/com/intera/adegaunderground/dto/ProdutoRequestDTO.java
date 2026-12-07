@@ -11,7 +11,9 @@ public record ProdutoRequestDTO(
         @NotBlank @Size(max = 255) String nome,
         @NotNull @DecimalMin("0.00") @Digits(integer = 5, fraction = 2) BigDecimal preco,
         @NotNull Embalagem embalagem,
-        @NotNull @PositiveOrZero Integer volumeMl,
+        /** Volume em ml (≥ 0). Obrigatório, exceto em DRINK (opcional: o drink é definido pela composição em
+         *  /combos). Em BEBIDA_FRACIONADA é o volume da dose e precisa ser > 0. */
+        @PositiveOrZero Integer volumeMl,
         @NotNull @PositiveOrZero Integer qtdMinima,
         @NotNull Integer qtdUnidade,
         @NotNull CategoriaBebida categoria,
@@ -21,8 +23,9 @@ public record ProdutoRequestDTO(
         Boolean ativo,
         /** Custo unitário (≥ 0, até 2 casas). POST: ausente ou null = sem custo. PUT: ausente = mantém; null = limpa. */
         @Valid DecimalInformado custoUnitario,
-        /** Garrafa de origem (BEBIDA_UNIDADE) da dose. Obrigatório em BEBIDA_FRACIONADA; recusado nas demais
-         *  categorias (vínculo já existente em drinks/combos do seed é mantido no PUT). */
+        /** Garrafa de origem (BEBIDA_UNIDADE) da dose. Obrigatório em BEBIDA_FRACIONADA; recusado (400) nas demais
+         *  categorias, inclusive DRINK (ingredientes do drink vão na composição, PUT /combos/{id}/componentes).
+         *  O PUT não apaga vínculo antigo gravado pelo seed em drinks/combos. */
         Integer idProdutoPai
 ) {
 }

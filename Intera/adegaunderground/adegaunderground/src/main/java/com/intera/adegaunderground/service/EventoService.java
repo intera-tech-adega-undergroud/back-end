@@ -274,7 +274,7 @@ public class EventoService {
         for (Map.Entry<Integer, Integer> entry : quantities.entrySet()) {
             Produto produto = produtoRepository.findById(entry.getKey())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Produto não encontrado"));
-            validateStockProduct(produto);
+            validarProdutoVendido(produto);
             produtos.put(entry.getKey(), produto);
         }
 
@@ -285,10 +285,15 @@ public class EventoService {
         // D-Q: a promoção é escolhida aqui, no servidor (nunca vem do front), uma por item; o subtotal é a soma dos
         // subtotais dos itens já promocionais e o desconto manual incide sobre ele.
         LocalDateTime agora = LocalDateTime.now();
+        // Composição de cada DRINK, já conferida e em ordem crescente de id do ingrediente.
+        Map<Integer, List<Combo>> composicoesDrink = new HashMap<>();
         for (Produto produto : produtos.values()) {
-            validateStockProduct(produto);
+            validarProdutoVendido(produto);
             // D-N: lido depois da trava, antes de gravar qualquer coisa (nada é baixado se falhar).
             exigirProdutoAtivo(produto);
+            if (ehDrink(produto)) {
+                composicoesDrink.put(produto.getIdProduto(), composicaoDoDrink(produto));
+            }
         }
         Map<Integer, PromocaoAplicador.PrecoItem> promocoes = promocaoAplicador.precos(produtos.values(), agora);
         Map<Integer, PromocaoAplicador.PrecoItem> precos = new HashMap<>();
@@ -401,6 +406,13 @@ public class EventoService {
                             produtoCombo.getIdProduto(), combo.getQuantidade(), quantidadeFinal));
                 }
 
+            } else if (categoria.equals("DRINK")) {
+
+                // O drink não tem saldo próprio: baixa cada ingrediente pela composição (ordem crescente de id).
+                itensCombo = composicoesDrink.get(produto.getIdProduto());
+                composicao.addAll(baixarComposicaoDoDrink(eventoSalvo.getIdEvento(), produto, itensCombo,
+                        entry.getValue(), ctx));
+
             } else {
 
                 processarBaixaEstoque(
@@ -432,7 +444,7 @@ public class EventoService {
             if (composicao.isEmpty()) {
                 itemEventoRepository.save(item);
             } else {
-                // O item do combo vai ao banco antes da composição (FK de evento_combo_item para item_evento).
+                // O item do combo/drink vai ao banco antes da composição (FK de evento_combo_item para item_evento).
                 itemEventoRepository.saveAndFlush(item);
                 eventoComboItemRepository.saveAll(composicao);
             }
@@ -615,8 +627,29 @@ public class EventoService {
     }
 
     /**
+     * Dados mínimos do produto vendido. O DRINK não tem saldo nem mínimo próprios (baixa os ingredientes), então
+     * só precisa de categoria e preço; os demais seguem {@link #validateStockProduct}.
+     */
+    private void validarProdutoVendido(Produto produto) {
+        if (produto == null || produto.getCategoria() == null || produto.getCategoria().getCategoria() == null) {
+            throw new IllegalArgumentException("Produto sem categoria cadastrada.");
+        }
+        if (!ehDrink(produto)) {
+            validateStockProduct(produto);
+            return;
+        }
+        if (produto.getPreco() == null) {
+            throw new IllegalArgumentException("Produto com preço ou dados de estoque incompletos: " + produto.getIdProduto());
+        }
+    }
+
+    private static boolean ehDrink(Produto produto) {
+        return produto.getCategoria() != null && produto.getCategoria().getCategoria() == CategoriaBebida.DRINK;
+    }
+
+    /**
      * D-N: produto excluído (ativo=false) não é vendido (400). No combo, cada componente também precisa estar
-     * ativo. ativo nulo conta como ativo (a coluna tem DEFAULT 1).
+     * ativo; no drink, cada ingrediente. ativo nulo conta como ativo (a coluna tem DEFAULT 1).
      */
     private void exigirProdutoAtivo(Produto produto) {
         if (Boolean.FALSE.equals(produto.getAtivo())) {
@@ -632,7 +665,74 @@ public class EventoService {
                             + " foi excluído. Reative o componente ou ajuste o combo antes de vender.");
                 }
             }
+        } else if (ehDrink(produto)) {
+            for (Combo linha : comboRepository.findByProdutoPai(produto)) {
+                Produto ingrediente = linha.getProdutoFilho();
+                if (ingrediente != null && Boolean.FALSE.equals(ingrediente.getAtivo())) {
+                    throw new IllegalArgumentException("Produto excluído no drink " + descrever(produto)
+                            + ": o ingrediente " + descrever(ingrediente)
+                            + " foi excluído. Reative o ingrediente ou ajuste o drink antes de vender.");
+                }
+            }
         }
+    }
+
+    /**
+     * Composição do DRINK conferida antes de gravar qualquer coisa, em ordem crescente de id do ingrediente
+     * (mesma ordem em todas as vendas, contra deadlock). Vazia ⇒ 400. Linha em ml precisa de garrafa com volume.
+     */
+    private List<Combo> composicaoDoDrink(Produto drink) {
+        List<Combo> linhas = new ArrayList<>(comboRepository.findByProdutoPai(drink));
+        if (linhas.isEmpty()) {
+            throw new IllegalArgumentException("Drink sem composição cadastrada: " + descrever(drink)
+                    + ". Cadastre os ingredientes antes de vender.");
+        }
+        linhas.sort(java.util.Comparator.comparing((Combo c) -> c.getProdutoFilho().getIdProduto()));
+        for (Combo linha : linhas) {
+            Produto ingrediente = linha.getProdutoFilho();
+            if (ingrediente.getCategoria() != null && ingrediente.getCategoria().getCategoria() == CategoriaBebida.DRINK) {
+                throw new IllegalArgumentException("O drink " + descrever(drink) + " tem outro drink como ingrediente: "
+                        + descrever(ingrediente) + ". Ajuste a composição antes de vender.");
+            }
+            validateStockProduct(ingrediente);
+            if (linha.getQuantidadeMl() != null) {
+                if (linha.getQuantidadeMl() <= 0
+                        || ingrediente.getVolumeMl() == null || ingrediente.getVolumeMl() <= 0) {
+                    throw new IllegalArgumentException("Ingrediente em ml do drink " + descrever(drink)
+                            + " precisa de ml e de garrafa com volume maiores que zero: " + descrever(ingrediente) + ".");
+                }
+            } else if (linha.getQuantidade() == null || linha.getQuantidade() <= 0) {
+                throw new IllegalArgumentException("Ingrediente do drink " + descrever(drink)
+                        + " sem quantidade: " + descrever(ingrediente) + ".");
+            }
+        }
+        return linhas;
+    }
+
+    /**
+     * Baixa os ingredientes de {@code drinks} DRINKs vendidos e devolve a fotografia da composição
+     * (evento_combo_item). Linha em ml: consome quantidadeMl × drinks da garrafa do ingrediente, com o drink
+     * como produto vendido no livro de volume; snapshot com quantidadePorCombo = 1 e quantidadeTotal = drinks.
+     * Linha em unidades: baixa quantidade × drinks pelo caminho normal do componente.
+     */
+    private List<EventoComboItem> baixarComposicaoDoDrink(Integer idEvento, Produto drink, List<Combo> linhas,
+                                                          int drinks, ContextoVenda ctx) {
+        List<EventoComboItem> fotografia = new ArrayList<>();
+        for (Combo linha : linhas) {
+            Produto ingrediente = linha.getProdutoFilho();
+            if (linha.getQuantidadeMl() != null) {
+                int mlTotal = Math.multiplyExact(linha.getQuantidadeMl(), drinks);
+                consumirMl(ingrediente, mlTotal, drink.getIdProduto(), ctx);
+                fotografia.add(new EventoComboItem(idEvento, drink.getIdProduto(), ingrediente.getIdProduto(),
+                        1, drinks, linha.getQuantidadeMl()));
+            } else {
+                int quantidade = Math.multiplyExact(linha.getQuantidade(), drinks);
+                processarBaixaEstoque(ingrediente, quantidade, ctx);
+                fotografia.add(new EventoComboItem(idEvento, drink.getIdProduto(), ingrediente.getIdProduto(),
+                        linha.getQuantidade(), quantidade));
+            }
+        }
+        return fotografia;
     }
 
     private static String descrever(Produto produto) {
@@ -653,10 +753,19 @@ public class EventoService {
                 || produtoControle.getVolumeMl() == null || produtoControle.getVolumeMl() <= 0) {
             throw new IllegalArgumentException("Produto fracionado precisa de volume maior que zero.");
         }
-        int mlRestante = Math.multiplyExact(produtoDose.getVolumeMl(), quantidadeDosesVendidas);
+        int mlTotal = Math.multiplyExact(produtoDose.getVolumeMl(), quantidadeDosesVendidas);
         logger.debug("venda_fracionada produto={} controle={} doses={} ml={}",
-                produtoDose.getIdProduto(), produtoControle.getIdProduto(), quantidadeDosesVendidas, mlRestante);
+                produtoDose.getIdProduto(), produtoControle.getIdProduto(), quantidadeDosesVendidas, mlTotal);
+        consumirMl(produtoControle, mlTotal, produtoDose.getIdProduto(), ctx);
+    }
 
+    /**
+     * Consome {@code mlTotal} das garrafas de {@code produtoControle}: a aberta mais antiga primeiro; acabando,
+     * abre a próxima lacrada (ou uma virtual). Cada consumo vai ao livro de volume como VENDA, com
+     * {@code idProdutoVendido} (a dose ou o drink vendido).
+     */
+    private void consumirMl(Produto produtoControle, int mlTotal, Integer idProdutoVendido, ContextoVenda ctx) {
+        int mlRestante = mlTotal;
         while (mlRestante > 0) {
             // Leitura com trava (FOR UPDATE): outra venda simultânea espera esta terminar.
             UnidadeBebida unidade = unidadeBebidaRepository
@@ -675,7 +784,7 @@ public class EventoService {
 
             if (consumido > 0) {
                 movimentacaoEstoqueService.registrarVolume(unidade, TipoMovimentoVolume.VENDA, -consumido,
-                        mlAntes, produtoDose.getIdProduto(), ctx.idEvento(), ctx.idFuncionario());
+                        mlAntes, idProdutoVendido, ctx.idEvento(), ctx.idFuncionario());
             }
             if (unidade.getMlAtual() <= 0) {
                 unidade.setMlAtual(0);
@@ -741,9 +850,14 @@ public class EventoService {
                         .getCategoria()
                         .toString();
 
+        if (categoria.equals("DRINK")) {
+            // Drink só é vendido pela própria composição (salvarVenda); não é componente de combo nem de drink.
+            throw new IllegalArgumentException("Drink não pode ser baixado como componente: " + descrever(produto)
+                    + ". Ajuste a composição antes de vender.");
+        }
+
         boolean exigeFracionamento =
-                categoria.equals("BEBIDA_FRACIONADA")
-                        || categoria.equals("DRINK");
+                categoria.equals("BEBIDA_FRACIONADA");
 
         if (!exigeFracionamento) {
             int saldoAnterior = produto.getQtdUnidade();
@@ -777,6 +891,11 @@ public class EventoService {
         for (Produto p : produtosDaVenda) {
             alvo.put(p.getIdProduto(), p);
             if (p.getCategoria().getCategoria().toString().equals("COMBO")) {
+                for (Combo c : comboRepository.findByProdutoPai(p)) {
+                    incluirComControle(alvo, c.getProdutoFilho());
+                }
+            } else if (ehDrink(p)) {
+                // O drink não tem saldo próprio (nem usa mais o produtoPai): travam-se ele e os ingredientes.
                 for (Combo c : comboRepository.findByProdutoPai(p)) {
                     incluirComControle(alvo, c.getProdutoFilho());
                 }

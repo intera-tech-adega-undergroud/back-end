@@ -18,7 +18,10 @@ import java.util.List;
  *       até 0,00). Senão, derivado da garrafa de origem ({@code produtoPai}):
  *       custo da garrafa × volume da dose ÷ volume da garrafa, se a garrafa tiver custo e os dois volumes forem
  *       maiores que zero. Senão null.</li>
- *   <li>DRINK: só o custo manual ({@code custoUnitario} do drink); senão null.</li>
+ *   <li>DRINK: o custo manual ({@code custoUnitario} do drink, ≥ 0) se informado. Senão, soma da composição
+ *       (tbl_combo): linha em unidades = custo do componente pela regra simples (dose inclusa) × quantidade;
+ *       linha em ml = custo da garrafa × quantidadeMl ÷ volumeMl da garrafa. Composição vazia ou qualquer linha
+ *       sem custo ⇒ null. O EventoService passa a composição cadastrada do drink no momento da venda.</li>
  *   <li>Combo: soma de custo do componente × quantidade por combo, com esta mesma regra para cada componente
  *       (componente dose usa o custo manual ou o derivado da garrafa); se algum componente ficar sem custo, o
  *       combo fica null.</li>
@@ -36,9 +39,14 @@ final class CustoItemVenda {
     private CustoItemVenda() {
     }
 
-    /** Custo de 1 unidade do produto vendido; {@code composicao} só é lida para COMBO. */
+    /** Custo de 1 unidade do produto vendido; {@code composicao} só é lida para COMBO e DRINK sem custo manual. */
     static BigDecimal custoUnitario(Produto produto, List<Combo> composicao) {
         CategoriaBebida categoria = categoria(produto);
+        if (categoria == CategoriaBebida.DRINK) {
+            return arredondar(produto.getCustoUnitario() != null
+                    ? produto.getCustoUnitario()
+                    : custoDaComposicaoDoDrink(composicao));
+        }
         if (categoria != CategoriaBebida.COMBO) {
             return arredondar(custoSimples(produto));
         }
@@ -72,20 +80,49 @@ final class CustoItemVenda {
         return null;
     }
 
-    /** custo da garrafa × volume da dose ÷ volume da garrafa; null se faltar custo ou volume (> 0). */
-    private static BigDecimal custoDerivadoDaGarrafa(Produto dose) {
-        Produto garrafa = dose.getProdutoPai();
-        if (garrafa == null || garrafa.getCustoUnitario() == null) {
+    /** Soma das linhas da composição do drink, sem arredondar; null se vazia ou se alguma linha não tiver custo. */
+    private static BigDecimal custoDaComposicaoDoDrink(List<Combo> composicao) {
+        if (composicao == null || composicao.isEmpty()) {
             return null;
         }
-        Integer volumeDose = dose.getVolumeMl();
-        Integer volumeGarrafa = garrafa.getVolumeMl();
-        if (volumeDose == null || volumeDose <= 0 || volumeGarrafa == null || volumeGarrafa <= 0) {
+        BigDecimal soma = BigDecimal.ZERO;
+        for (Combo linha : composicao) {
+            Produto componente = linha.getProdutoFilho();
+            if (componente == null) {
+                return null;
+            }
+            BigDecimal custo;
+            if (linha.getQuantidadeMl() != null) {
+                custo = custoProporcionalDaGarrafa(componente, linha.getQuantidadeMl());
+            } else {
+                BigDecimal unitario = custoSimples(componente);
+                custo = unitario == null || linha.getQuantidade() == null
+                        ? null
+                        : unitario.multiply(BigDecimal.valueOf(linha.getQuantidade()));
+            }
+            if (custo == null) {
+                return null;
+            }
+            soma = soma.add(custo);
+        }
+        return soma;
+    }
+
+    /** custo da garrafa × ml ÷ volumeMl da garrafa (escala interna); null se faltar custo ou volume (> 0). */
+    private static BigDecimal custoProporcionalDaGarrafa(Produto garrafa, Integer ml) {
+        if (garrafa.getCustoUnitario() == null || ml == null || ml <= 0
+                || garrafa.getVolumeMl() == null || garrafa.getVolumeMl() <= 0) {
             return null;
         }
         return garrafa.getCustoUnitario()
-                .multiply(BigDecimal.valueOf(volumeDose))
-                .divide(BigDecimal.valueOf(volumeGarrafa), ESCALA_INTERNA, RoundingMode.HALF_UP);
+                .multiply(BigDecimal.valueOf(ml))
+                .divide(BigDecimal.valueOf(garrafa.getVolumeMl()), ESCALA_INTERNA, RoundingMode.HALF_UP);
+    }
+
+    /** custo da garrafa × volume da dose ÷ volume da garrafa; null se faltar custo ou volume (> 0). */
+    private static BigDecimal custoDerivadoDaGarrafa(Produto dose) {
+        Produto garrafa = dose.getProdutoPai();
+        return garrafa == null ? null : custoProporcionalDaGarrafa(garrafa, dose.getVolumeMl());
     }
 
     private static CategoriaBebida categoria(Produto produto) {

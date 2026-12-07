@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Fotografia do custo no item da venda (020): unidade, sem custo, dose (manual ou derivada da garrafa), drink
- * (só manual) e combo completo ou parcial.
+ * (manual ou soma da composição em ml e unidades) e combo completo ou parcial.
  */
 class CustoItemVendaTest {
 
@@ -106,14 +106,70 @@ class CustoItemVendaTest {
 
     // ---- Drink ----
 
-    @Test
-    void drinkUsesOnlyTheManualCost() {
-        assertEquals(new BigDecimal("5.00"), custo(produto(CategoriaBebida.DRINK, "5.00")));
-        assertEquals(new BigDecimal("0.00"), custo(produto(CategoriaBebida.DRINK, "0.00")));
+    private static Combo ml(Produto garrafa, int quantidadeMl) {
+        Combo c = componente(garrafa, 1);
+        c.setQuantidadeMl(quantidadeMl);
+        return c;
+    }
 
+    private static BigDecimal custoDrink(String custoManual, Combo... composicao) {
+        return CustoItemVenda.custoUnitario(produto(CategoriaBebida.DRINK, custoManual), List.of(composicao));
+    }
+
+    @Test
+    void drinkWithManualCostUsesItAndIgnoresTheComposition() {
+        assertEquals(new BigDecimal("5.00"), custoDrink("5.00"));
+        assertEquals(new BigDecimal("0.00"), custoDrink("0.00", ml(garrafa("100.00", 1000), 50)));
+        assertEquals(new BigDecimal("7.50"), custoDrink("7.5", ml(garrafa(null, 1000), 50)));
+    }
+
+    @Test
+    void drinkWithoutManualCostSumsMlAndUnitLines() {
+        // Vodka 100,00/1000 ml × 50 ml = 5,00; Monster 6,50 × 1; gelo 1,25 × 2; dose derivada 89,90/750 × 50 = 5,99333…
+        // 5,00 + 6,50 + 2,50 + 5,99333… = 19,99333… → 19,99
+        assertEquals(new BigDecimal("19.99"), custoDrink(null,
+                ml(garrafa("100.00", 1000), 50),
+                componente(produto(CategoriaBebida.BEBIDA_UNIDADE, "6.50"), 1),
+                componente(produto(CategoriaBebida.DIVERSOS, "1.25"), 2),
+                componente(dose(null, 50, garrafa("89.90", 750)), 1)));
+    }
+
+    @Test
+    void drinkCostRoundsHalfUpOnlyAtTheEnd() {
+        // 2 linhas de 89,90 × 50 ÷ 750 = 5,99333… cada: 11,98666… → 11,99 (arredondando cada linha seria 11,98).
+        assertEquals(new BigDecimal("11.99"), custoDrink(null,
+                ml(garrafa("89.90", 750), 50),
+                ml(garrafa("89.90", 750), 50)));
+        // 10,10 × 50 ÷ 1000 = 0,505 → 0,51
+        assertEquals(new BigDecimal("0.51"), custoDrink(null, ml(garrafa("10.10", 1000), 50)));
+    }
+
+    @Test
+    void drinkWithAnIngredientWithoutCostGivesNull() {
+        // garrafa em ml sem custo
+        assertNull(custoDrink(null,
+                ml(garrafa(null, 1000), 50),
+                componente(produto(CategoriaBebida.DIVERSOS, "1.25"), 2)));
+        // garrafa em ml sem volume
+        assertNull(custoDrink(null, ml(garrafa("100.00", 0), 50)));
+        assertNull(custoDrink(null, ml(garrafa("100.00", null), 50)));
+        // linha em unidades sem custo
+        assertNull(custoDrink(null,
+                ml(garrafa("100.00", 1000), 50),
+                componente(produto(CategoriaBebida.DIVERSOS, null), 2)));
+        // dose sem custo manual e garrafa de origem sem custo
+        assertNull(custoDrink(null, componente(dose(null, 50, garrafa(null, 1000)), 1)));
+    }
+
+    @Test
+    void drinkWithoutManualCostAndEmptyCompositionGivesNull() {
+        assertNull(custoDrink(null));
+        assertNull(CustoItemVenda.custoUnitario(produto(CategoriaBebida.DRINK, null), null));
+
+        // O produtoPai antigo do seed não é usado para custo de drink.
         Produto drinkSemCusto = produto(CategoriaBebida.DRINK, null);
         drinkSemCusto.setVolumeMl(200);
-        drinkSemCusto.setProdutoPai(garrafa("100.00", 1000));   // drink não deriva custo da garrafa
+        drinkSemCusto.setProdutoPai(garrafa("100.00", 1000));
         assertNull(custo(drinkSemCusto));
     }
 

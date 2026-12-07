@@ -175,6 +175,43 @@ class SaleCancellationTest {
     }
 
     @Test
+    void totalCancellationOfADrinkSaleGivesBackTheMlOfEachIngredientAndTheUnits() {
+        // Etapa 3: 2 Copões (11) = 80 ml de vodka (30 da garrafa 50, que esgotou, e 50 da 51, aberta na venda),
+        // 200 ml de energético (garrafa 60) e 2 gelos (9). O cancelamento reverte pelo livro, sem olhar a categoria.
+        when(payments.findDivisaoDaVenda(10)).thenReturn(List.of(payment("PIX", false, false, "40.00")));
+        when(stockLedger.findByIdEventoOrderByIdAsc(10)).thenReturn(List.of(
+                stockRow(1, 4, TipoMovimentoEstoque.ABERTURA_GARRAFA, -1),
+                stockRow(2, 9, TipoMovimentoEstoque.VENDA, -2)));
+        when(volumeLedger.findByIdEventoOrderByIdAsc(10)).thenReturn(List.of(
+                volumeRow(3, 50, TipoMovimentoVolume.VENDA, -30, 11),
+                volumeRow(4, 51, TipoMovimentoVolume.ABERTURA, 0, null),
+                volumeRow(5, 51, TipoMovimentoVolume.VENDA, -50, 11),
+                volumeRow(6, 60, TipoMovimentoVolume.VENDA, -200, 11)));
+        Produto ice = product(9, 8);
+        UnidadeBebida vodka1 = bottle(50, 0, StatusBebida.ESGOTADA);
+        UnidadeBebida vodka2 = bottle(51, 950, StatusBebida.ABERTO);
+        UnidadeBebida energy = bottle(60, 1800, StatusBebida.ABERTO);
+
+        service.cancelarTotal(10, new CancelarVendaDTO("cliente desistiu", null));
+
+        assertEquals(30, vodka1.getMlAtual());
+        assertEquals(StatusBebida.ABERTO, vodka1.getStatus());
+        assertEquals(1000, vodka2.getMlAtual());
+        assertEquals(2000, energy.getMlAtual());
+        verify(ledgerWriter).registrarVolume(vodka1, TipoMovimentoVolume.CANCELAMENTO, 30, 0, 11, 10, 3);
+        verify(ledgerWriter).registrarVolume(vodka2, TipoMovimentoVolume.CANCELAMENTO, 50, 950, 11, 10, 3);
+        verify(ledgerWriter).registrarVolume(energy, TipoMovimentoVolume.CANCELAMENTO, 200, 1800, 11, 10, 3);
+        verify(ledgerWriter, times(3)).registrarVolume(any(), any(), anyInt(), anyInt(), any(), any(), any());
+        // Unidades: os gelos voltam; a abertura da garrafa de vodka não é desfeita (garrafa continua aberta).
+        assertEquals(10, ice.getQtdUnidade());
+        verify(ledgerWriter).registrarEstoque(ice, TipoMovimentoEstoque.CANCELAMENTO, 2, 8, 10, 3);
+        verify(ledgerWriter, times(1)).registrarEstoque(any(), any(), anyInt(), anyInt(), any(), any());
+        verify(products, never()).findById(4);
+        verify(products, never()).findById(11);
+        assertEquals(StatusVenda.CANCELADA, sale.getStatus());
+    }
+
+    @Test
     void saleWithoutCashDoesNotNeedARegister() {
         when(payments.findDivisaoDaVenda(10)).thenReturn(List.of(payment("PIX", false, false, "20.00")));
         when(stockLedger.findByIdEventoOrderByIdAsc(10)).thenReturn(List.of(stockRow(1, 7, TipoMovimentoEstoque.VENDA, -1)));

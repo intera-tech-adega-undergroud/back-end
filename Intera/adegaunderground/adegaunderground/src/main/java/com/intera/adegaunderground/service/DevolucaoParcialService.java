@@ -35,8 +35,11 @@ import java.util.*;
  *       dinheiro em caixa. Outras formas eletrônicas não mexem no caixa.</li>
  *   <li>Reembolso em fiado: abate o saldo devedor do cliente da venda, se o saldo cobrir o valor (D-F, opção 1,
  *       em {@link SaldoDevedorService}).</li>
- *   <li>{@code retornaEstoque}: unidade volta como DEVOLUCAO em movimento_estoque; dose/drink devolve o ml às
- *       garrafas de onde saiu (movimento_volume CANCELAMENTO). Sem {@code retornaEstoque}, nada no estoque.</li>
+ *   <li>{@code retornaEstoque}: unidade volta como DEVOLUCAO em movimento_estoque; dose devolve o ml às
+ *       garrafas de onde saiu (movimento_volume CANCELAMENTO). Combo e DRINK devolvem cada componente pela
+ *       composição gravada na venda (evento_combo_item): linha em unidades como unidade (ou dose), linha em ml do
+ *       drink como ml às garrafas daquele ingrediente que o drink consumiu. Sem {@code retornaEstoque}, nada no
+ *       estoque.</li>
  * </ol>
  *
  * <p>Travas, na mesma ordem da venda e do cancelamento: venda (exclusiva) → caixa (exclusiva, como a sangria) →
@@ -203,45 +206,88 @@ public class DevolucaoParcialService {
     }
 
     /**
-     * Composição dos combos da venda, se algum combo volta ao estoque (senão, lista vazia sem consulta). Venda
-     * antiga, sem a composição do combo gravada (anterior à migration 019): 409 com mensagem clara.
+     * Composição dos combos e drinks da venda, se algum deles volta ao estoque (senão, lista vazia sem
+     * consulta). Venda antiga, sem a composição gravada (combo antes da migration 019; drink vendido antes da
+     * baixa por composição): 409 com mensagem clara.
      */
     private List<EventoComboItem> composicaoParaDevolver(Integer idEvento, List<ItemDevolucaoRequestDTO> itens,
                                                         Map<Integer, ItemVenda> vendidos) {
-        List<Integer> combos = itens.stream()
-                .filter(i -> i.retornaEstoque()
-                        && vendidos.get(i.idProduto()).produto().getCategoria().getCategoria() == CategoriaBebida.COMBO)
+        List<Integer> comComposicao = itens.stream()
+                .filter(i -> i.retornaEstoque() && temComposicao(categoria(vendidos, i.idProduto())))
                 .map(ItemDevolucaoRequestDTO::idProduto).distinct().toList();
-        if (combos.isEmpty()) {
+        if (comComposicao.isEmpty()) {
             return List.of();
         }
         List<EventoComboItem> composicao = eventoComboItemRepository.findByIdEvento(idEvento);
-        for (Integer combo : combos) {
-            if (composicao.stream().noneMatch(c -> c.getIdCombo().equals(combo))) {
+        for (Integer id : comComposicao) {
+            if (composicao.stream().noneMatch(c -> c.getIdCombo().equals(id))) {
+                String tipo = categoria(vendidos, id) == CategoriaBebida.DRINK ? "drink" : "combo";
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta venda é anterior ao registro da"
-                        + " composição do combo " + combo + " e não dá para saber o que voltaria ao estoque."
-                        + " Registre o combo com retornaEstoque=false.");
+                        + " composição do " + tipo + " " + id + " e não dá para saber o que voltaria ao estoque."
+                        + " Registre o " + tipo + " com retornaEstoque=false.");
             }
         }
         return composicao;
+    }
+
+    private static CategoriaBebida categoria(Map<Integer, ItemVenda> vendidos, Integer idProduto) {
+        return vendidos.get(idProduto).produto().getCategoria().getCategoria();
+    }
+
+    private static boolean temComposicao(CategoriaBebida categoria) {
+        return categoria == CategoriaBebida.COMBO || categoria == CategoriaBebida.DRINK;
+    }
+
+    /** ml de um ingrediente (garrafa) a devolver para um drink. */
+    private record MlDeIngrediente(Integer idDrink, Integer idIngrediente) {
     }
 
     private void devolverAoEstoque(Evento venda, List<ItemDevolucaoRequestDTO> itens, Map<Integer, ItemVenda> vendidos,
                                    List<EventoComboItem> composicao, Funcionario ator) {
         Map<Integer, Integer> unidades = new TreeMap<>();
         Map<Integer, Integer> doses = new TreeMap<>();
+        Map<MlDeIngrediente, Integer> mlDrinks = new LinkedHashMap<>();
         Integer idEvento = venda.getIdEvento();
-        // Doses vendidas por produto (avulsas + dentro de combos): base do ml por dose do livro.
+        // Doses vendidas por produto (avulsas + dentro de combos, e doses em unidades dentro de drinks, que a
+        // venda também baixa com a própria dose no livro): base do ml por dose do livro. Linhas em ml de drink
+        // ficam de fora (o livro as grava com o drink como produto vendido).
         Map<Integer, Integer> dosesVendidas = new HashMap<>();
         vendidos.forEach((id, v) -> dosesVendidas.put(id, v.quantidade()));
         for (EventoComboItem c : composicao) {
-            dosesVendidas.merge(c.getIdComponente(), c.getQuantidadeTotal(), Math::addExact);
+            if (c.getQuantidadeMl() == null) {
+                dosesVendidas.merge(c.getIdComponente(), c.getQuantidadeTotal(), Math::addExact);
+            }
         }
         for (ItemDevolucaoRequestDTO i : itens) {
             if (!i.retornaEstoque()) {
                 continue;
             }
             CategoriaBebida categoria = vendidos.get(i.idProduto()).produto().getCategoria().getCategoria();
+            if (categoria == CategoriaBebida.DRINK) {
+                // Só pela composição GRAVADA na venda, nunca pelo cadastro atual do drink.
+                for (EventoComboItem c : composicao) {
+                    if (!c.getIdCombo().equals(i.idProduto())) {
+                        continue;
+                    }
+                    if (c.getQuantidadeMl() != null) {
+                        mlDrinks.merge(new MlDeIngrediente(i.idProduto(), c.getIdComponente()),
+                                Math.multiplyExact(c.getQuantidadeMl(), i.quantidade()), Math::addExact);
+                        continue;
+                    }
+                    Produto ingrediente = produtoRepository.findById(c.getIdComponente())
+                            .orElseThrow(() -> new IllegalStateException("Ingrediente do drink não encontrado: "
+                                    + c.getIdComponente()));
+                    CategoriaBebida catIngrediente = ingrediente.getCategoria().getCategoria();
+                    if (temComposicao(catIngrediente)) {
+                        throw new IllegalStateException("Combo ou drink dentro de drink não é suportado: "
+                                + c.getIdComponente());
+                    }
+                    int quantidade = Math.multiplyExact(c.getQuantidadePorCombo(), i.quantidade());
+                    (catIngrediente == CategoriaBebida.BEBIDA_FRACIONADA ? doses : unidades)
+                            .merge(c.getIdComponente(), quantidade, Math::addExact);
+                }
+                continue;
+            }
             if (categoria == CategoriaBebida.COMBO) {
                 // Item 15: componentes proporcionais aos combos devolvidos, pela composição GRAVADA na venda
                 // (evento_combo_item), nunca pelo cadastro atual. O limite de combos devolvidos (já conferido)
@@ -263,7 +309,7 @@ public class DevolucaoParcialService {
                 }
                 continue;
             }
-            boolean fracionado = categoria == CategoriaBebida.BEBIDA_FRACIONADA || categoria == CategoriaBebida.DRINK;
+            boolean fracionado = categoria == CategoriaBebida.BEBIDA_FRACIONADA;
             (fracionado ? doses : unidades).merge(i.idProduto(), i.quantidade(), Math::addExact);
         }
 
@@ -277,16 +323,28 @@ public class DevolucaoParcialService {
             movimentacaoEstoqueService.registrarEstoque(produto, TipoMovimentoEstoque.DEVOLUCAO, e.getValue(),
                     saldoAnterior, idEvento, ator.getIdFuncionario());
         }
-        if (doses.isEmpty()) {
+        if (doses.isEmpty() && mlDrinks.isEmpty()) {
             return;
         }
 
-        // ml por garrafa a devolver, calculado para todas as doses antes de travar as garrafas em ordem de id.
+        // ml por garrafa a devolver, calculado para todas as doses e drinks antes de travar as garrafas em
+        // ordem de id. Chave interna: produto vendido no livro (a dose ou o drink).
         List<MovimentoVolume> livro = movimentoVolumeRepository.findByIdEventoOrderByIdAsc(idEvento);
         Map<Integer, Map<Integer, Integer>> porGarrafa = new TreeMap<>();
         for (Map.Entry<Integer, Integer> e : doses.entrySet()) {
             Map<Integer, Integer> alocacao = alocarMl(livro, e.getKey(), dosesVendidas.get(e.getKey()), e.getValue());
-            alocacao.forEach((garrafa, ml) -> porGarrafa.computeIfAbsent(garrafa, k -> new TreeMap<>()).put(e.getKey(), ml));
+            alocacao.forEach((garrafa, ml) -> porGarrafa.computeIfAbsent(garrafa, k -> new TreeMap<>())
+                    .merge(e.getKey(), ml, Math::addExact));
+        }
+        if (!mlDrinks.isEmpty()) {
+            Map<Integer, Integer> produtoDaGarrafa = produtoDasGarrafasDosDrinks(livro, mlDrinks.keySet());
+            for (Map.Entry<MlDeIngrediente, Integer> e : mlDrinks.entrySet()) {
+                Integer idDrink = e.getKey().idDrink();
+                Map<Integer, Integer> alocacao = alocarMlIngrediente(livro, idDrink, e.getKey().idIngrediente(),
+                        produtoDaGarrafa, e.getValue());
+                alocacao.forEach((garrafa, ml) -> porGarrafa.computeIfAbsent(garrafa, k -> new TreeMap<>())
+                        .merge(idDrink, ml, Math::addExact));
+            }
         }
         for (Map.Entry<Integer, Map<Integer, Integer>> g : porGarrafa.entrySet()) {
             UnidadeBebida unidade = entityManager.find(UnidadeBebida.class, g.getKey(), LockModeType.PESSIMISTIC_WRITE);
@@ -348,6 +406,71 @@ public class DevolucaoParcialService {
         }
         if (restante > 0) {
             throw new IllegalStateException("ml devolvido passaria do consumido na venda (produto " + idProduto + ").");
+        }
+        return alocacao;
+    }
+
+    /** Produto (ingrediente) de cada garrafa que algum dos drinks devolvidos consumiu nesta venda. */
+    private Map<Integer, Integer> produtoDasGarrafasDosDrinks(List<MovimentoVolume> livro,
+                                                              Collection<MlDeIngrediente> drinks) {
+        Set<Integer> idsDrink = new HashSet<>();
+        drinks.forEach(d -> idsDrink.add(d.idDrink()));
+        Map<Integer, Integer> produtoDaGarrafa = new HashMap<>();
+        for (MovimentoVolume m : livro) {
+            if (m.getIdUnidadeBebida() == null || !idsDrink.contains(m.getIdProdutoVendido())
+                    || produtoDaGarrafa.containsKey(m.getIdUnidadeBebida())) {
+                continue;
+            }
+            Integer idProduto = unidadeBebidaRepository.findIdProduto(m.getIdUnidadeBebida())
+                    .orElseThrow(() -> new IllegalStateException("Garrafa da venda não encontrada: "
+                            + m.getIdUnidadeBebida()));
+            produtoDaGarrafa.put(m.getIdUnidadeBebida(), idProduto);
+        }
+        return produtoDaGarrafa;
+    }
+
+    /**
+     * Quanto ml de cada garrafa volta ao ingrediente {@code idIngrediente} do drink {@code idDrink}. Considera
+     * SÓ as linhas do livro em que o drink é o produto vendido e a garrafa é daquele ingrediente
+     * ({@code produtoDaGarrafa}: garrafa → produto). Assim, dois drinks que usam o mesmo ingrediente na mesma
+     * venda, ou dois ingredientes do mesmo drink, nunca se misturam. Consumido por garrafa = linhas VENDA; já
+     * devolvido = linhas CANCELAMENTO; devolve primeiro para a garrafa consumida por último. Mais ml do que o
+     * que sobra ⇒ {@link IllegalStateException}, como em {@link #alocarMl}.
+     */
+    static Map<Integer, Integer> alocarMlIngrediente(List<MovimentoVolume> livro, Integer idDrink,
+                                                     Integer idIngrediente, Map<Integer, Integer> produtoDaGarrafa,
+                                                     int mlADevolver) {
+        Map<Integer, Integer> consumido = new LinkedHashMap<>();
+        Map<Integer, Integer> devolvido = new HashMap<>();
+        List<MovimentoVolume> ordem = new ArrayList<>(livro);
+        ordem.sort(Comparator.comparing(MovimentoVolume::getId).reversed());
+        for (MovimentoVolume m : ordem) {
+            if (!idDrink.equals(m.getIdProdutoVendido())
+                    || !idIngrediente.equals(produtoDaGarrafa.get(m.getIdUnidadeBebida()))) {
+                continue;
+            }
+            if (m.getTipo() == TipoMovimentoVolume.VENDA) {
+                consumido.merge(m.getIdUnidadeBebida(), Math.negateExact(m.getMlDelta()), Math::addExact);
+            } else if (m.getTipo() == TipoMovimentoVolume.CANCELAMENTO) {
+                devolvido.merge(m.getIdUnidadeBebida(), m.getMlDelta(), Math::addExact);
+            }
+        }
+        int restante = mlADevolver;
+        Map<Integer, Integer> alocacao = new TreeMap<>();
+        for (Map.Entry<Integer, Integer> g : consumido.entrySet()) {
+            if (restante <= 0) {
+                break;
+            }
+            int disponivel = g.getValue() - devolvido.getOrDefault(g.getKey(), 0);
+            int ml = Math.min(Math.max(disponivel, 0), restante);
+            if (ml > 0) {
+                alocacao.put(g.getKey(), ml);
+                restante -= ml;
+            }
+        }
+        if (restante > 0) {
+            throw new IllegalStateException("ml devolvido passaria do consumido na venda (drink " + idDrink
+                    + ", ingrediente " + idIngrediente + ").");
         }
         return alocacao;
     }

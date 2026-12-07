@@ -142,7 +142,7 @@ class FractionalProductRegistrationTest {
 
         create(dose(0, ",\"idProdutoPai\":4"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Produtos fracionados e drinks precisam de volume maior que zero."));
+                .andExpect(jsonPath("$.message").value("Dose (BEBIDA_FRACIONADA) precisa de volume (volumeMl) maior que zero."));
         verify(products, never()).save(any());
     }
 
@@ -224,6 +224,71 @@ class FractionalProductRegistrationTest {
         create(body("BEBIDA_UNIDADE", 350, "")).andExpect(status().isCreated());
 
         assertNull(savedProduct().getProdutoPai());
+    }
+
+    // ---- DRINK: volume opcional (o drink é definido pela composição) ----
+
+    private static String drinkWithoutVolume(String extra) {
+        return """
+                {"nome":"Copão Cavalo de Troia","preco":25.00,"embalagem":"ND",
+                 "qtdMinima":0,"qtdUnidade":0,"categoria":"DRINK"%s}
+                """.formatted(extra);
+    }
+
+    @Test
+    void drinkWithoutVolumeWithPackagingNdAndZeroStockIsCreated() throws Exception {
+        create(drinkWithoutVolume(""))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.embalagem").value("ND"));
+
+        Produto saved = savedProduct();
+        assertNull(saved.getVolumeMl());
+        assertNull(saved.getProdutoPai());
+        assertEquals(0, saved.getQtdUnidade());
+    }
+
+    @Test
+    void drinkWithZeroVolumeIsCreated() throws Exception {
+        create(body("DRINK", 0, "")).andExpect(status().isCreated());
+
+        assertEquals(0, savedProduct().getVolumeMl());
+    }
+
+    @Test
+    void drinkWithBottleIsRejected() throws Exception {
+        vodkaBottle();
+
+        create(drinkWithoutVolume(",\"idProdutoPai\":4"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "Garrafa de origem (idProdutoPai) só pode ser informada para BEBIDA_FRACIONADA."));
+        verify(products, never()).save(any());
+    }
+
+    @Test
+    void negativeVolumeIsStillRejectedForDrink() throws Exception {
+        create(body("DRINK", -1, "")).andExpect(status().isBadRequest());
+        verify(products, never()).save(any());
+    }
+
+    @Test
+    void volumeIsStillRequiredOutsideDrink() throws Exception {
+        create("""
+                {"nome":"Gelo","preco":4.00,"embalagem":"ND","qtdMinima":0,"qtdUnidade":0,"categoria":"DIVERSOS"}
+                """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Informe o volume (volumeMl, em ml; use 0 quando não se aplica)."));
+        verify(products, never()).save(any());
+    }
+
+    @Test
+    void putOnADrinkCanClearTheVolume() throws Exception {
+        Produto drink = stored(8, "Copão", CategoriaBebida.DRINK, 200, true);
+        drink.setPreco(new BigDecimal("25.00"));
+
+        update(8, drinkWithoutVolume("")).andExpect(status().isOk());
+
+        assertNull(drink.getVolumeMl());
     }
 
     // ---- PUT ----

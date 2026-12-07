@@ -31,6 +31,14 @@ public class Combo {
     @Schema(description = "Quantidade do item dentro do combo", example = "4")
     private Integer quantidade;
 
+    /**
+     * Linha em ml (só na composição de DRINK): ml da garrafa (componente BEBIDA_UNIDADE) usados no drink. Nessa
+     * linha {@code quantidade} é 1. Null = linha em unidades.
+     */
+    @Column(name = "quantidade_ml")
+    @Schema(description = "ml do ingrediente no drink (linha em ml); null = linha em unidades", example = "50")
+    private Integer quantidadeMl;
+
     public Produto getProdutoPai() {
         return produtoPai;
     }
@@ -53,5 +61,13 @@ public class Combo {
 
     public void setQuantidade(Integer quantidade) {
         this.quantidade = quantidade;
+    }
+
+    public Integer getQuantidadeMl() {
+        return quantidadeMl;
+    }
+
+    public void setQuantidadeMl(Integer quantidadeMl) {
+        this.quantidadeMl = quantidadeMl;
     }
 }

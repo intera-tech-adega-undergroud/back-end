@@ -162,8 +162,8 @@ class StockAndComboRoutesTest {
 
     private static ComboDTO combo() {
         return new ComboDTO(30, "Combo Vodka + Gelo", new BigDecimal("89.90"), true, List.of(
-                new ComboDTO.ComponenteComboDTO(5, "Vodka", "BEBIDA_UNIDADE", true, 1),
-                new ComboDTO.ComponenteComboDTO(6, "Gelo", "DIVERSOS", null, 2)));
+                new ComboDTO.ComponenteComboDTO(5, "Vodka", "BEBIDA_UNIDADE", true, 1, null),
+                new ComboDTO.ComponenteComboDTO(6, "Gelo", "DIVERSOS", null, 2, null)));
     }
 
     @Test
@@ -174,7 +174,7 @@ class StockAndComboRoutesTest {
         StockProductDTO filho = new StockProductDTO(5, "Vodka", new BigDecimal("50.00"), true, "GARRAFA", 1000, 2, 8,
                 null, new StockProductDTO.CategoryDTO(1, "BEBIDA_UNIDADE"), null, new BigDecimal("32.50"),
                 null, null, null);
-        when(comboService.listar()).thenReturn(List.of(new ComboLinhaDTO(pai, filho, 1)));
+        when(comboService.listar()).thenReturn(List.of(new ComboLinhaDTO(pai, filho, 1, null)));
 
         mvc.perform(get("/combos").header("Authorization", user))
                 .andExpect(status().isOk())
@@ -233,7 +233,7 @@ class StockAndComboRoutesTest {
                 .andExpect(jsonPath("$.idCombo").value(30))
                 .andExpect(jsonPath("$.componentes.length()").value(2));
         verify(comboService).substituirComponentes(30, new ComponentesComboRequestDTO(List.of(
-                new ComponentesComboRequestDTO.Item(5, 1), new ComponentesComboRequestDTO.Item(6, 2))));
+                new ComponentesComboRequestDTO.Item(5, 1, null), new ComponentesComboRequestDTO.Item(6, 2, null))));
     }
 
     @Test
@@ -259,5 +259,86 @@ class StockAndComboRoutesTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"componentes\":[{\"idProduto\":31,\"quantidade\":1}]}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    // ---- DRINK: composição com ml por ingrediente (mesma rota /combos) ----
+
+    private static ComboDTO drink() {
+        return new ComboDTO(40, "Copão Cavalo de Troia", new BigDecimal("25.00"), true, List.of(
+                new ComboDTO.ComponenteComboDTO(4, "Vodka Smirnoff", "BEBIDA_UNIDADE", true, 1, 50),
+                new ComboDTO.ComponenteComboDTO(9, "Gelo de Coco", "DIVERSOS", true, 2, null)));
+    }
+
+    @Test
+    void drinkByIdReturnsMlPerIngredient() throws Exception {
+        String user = loginAs("joao@adega.com");
+        when(comboService.buscar(40)).thenReturn(drink());
+
+        mvc.perform(get("/combos/40").header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idCombo").value(40))
+                .andExpect(jsonPath("$.componentes[0].quantidade").value(1))
+                .andExpect(jsonPath("$.componentes[0].quantidadeMl").value(50))
+                .andExpect(jsonPath("$.componentes[1].quantidade").value(2))
+                .andExpect(jsonPath("$.componentes[1].quantidadeMl").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void comboListExposesQuantidadeMl() throws Exception {
+        String user = loginAs("joao@adega.com");
+        StockProductDTO pai = new StockProductDTO(40, "Copão", new BigDecimal("25.00"), true, "ND", null, 0, 0, null,
+                new StockProductDTO.CategoryDTO(4, "DRINK"), null, null, null, null, null);
+        StockProductDTO filho = new StockProductDTO(4, "Vodka Smirnoff", new BigDecimal("45.00"), true, "GARRAFA", 998,
+                10, 15, null, new StockProductDTO.CategoryDTO(1, "BEBIDA_UNIDADE"), null, null, null, null, null);
+        when(comboService.listar()).thenReturn(List.of(new ComboLinhaDTO(pai, filho, 1, 50)));
+
+        mvc.perform(get("/combos").header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].produtoPai.categoria.categoria").value("DRINK"))
+                .andExpect(jsonPath("$[0].quantidade").value(1))
+                .andExpect(jsonPath("$[0].quantidadeMl").value(50));
+    }
+
+    @Test
+    void replacingDrinkComponentsAcceptsMlWithoutQuantity() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        when(comboService.substituirComponentes(eq(40), any())).thenReturn(drink());
+
+        mvc.perform(put("/combos/40/componentes").header("Authorization", editor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"componentes\":[{\"idProduto\":4,\"quantidadeMl\":50},"
+                                + "{\"idProduto\":9,\"quantidade\":2}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.componentes[0].quantidadeMl").value(50));
+        verify(comboService).substituirComponentes(40, new ComponentesComboRequestDTO(List.of(
+                new ComponentesComboRequestDTO.Item(4, null, 50), new ComponentesComboRequestDTO.Item(9, 2, null))));
+    }
+
+    @Test
+    void drinkItemWithoutQuantityAndWithoutMlIsRejectedBeforeTheService() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        for (String body : new String[]{
+                "{\"componentes\":[{\"idProduto\":4}]}",
+                "{\"componentes\":[{\"idProduto\":4,\"quantidade\":0}]}",
+                "{\"componentes\":[{\"quantidadeMl\":50}]}"}) {
+            mvc.perform(put("/combos/40/componentes").header("Authorization", editor)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(comboService);
+    }
+
+    @Test
+    void invalidMlRuleFromTheServiceIsABadRequestWithTheMessage() throws Exception {
+        String editor = loginAs("estoque@adega.com", PermissaoCodigo.PRODUTOS_CRIAR);
+        String message = "Ingrediente em ml precisa ser uma garrafa (BEBIDA_UNIDADE): \"Gelo de Coco\" (id 9) não é. "
+                + "Para outros itens, informe a quantidade em unidades.";
+        when(comboService.substituirComponentes(eq(40), any())).thenThrow(new IllegalArgumentException(message));
+
+        mvc.perform(put("/combos/40/componentes").header("Authorization", editor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"componentes\":[{\"idProduto\":9,\"quantidadeMl\":100}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(message));
     }
 }
