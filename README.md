@@ -216,3 +216,42 @@ docker compose ps   # aguarde o status (healthy)
 | `docker compose down -v` | Remove tudo, **inclusive filas e mensagens** |
 
 O usuário e a senha só são aplicados na primeira criação do volume. Para trocá-los, use `down -v`.
+
+## Cache do dashboard (Redis)
+
+Os endpoints `GET /eventos/dashboard/resumo`, `/mais-vendidos` e `/ranking-vendedores` usam cache Redis
+(cache-aside, TTL padrão de 30 s). `/reposicao` não é cacheado (é o estoque de agora). Vendas, cancelamentos,
+devoluções parciais, recebimentos de fiado (e seus estornos) e abertura/fechamento de caixa limpam o cache
+depois do commit.
+
+O Redis é **opcional**: se estiver fora do ar, o back-end sobe normalmente e os endpoints consultam o banco
+(log `WARN cache_indisponivel ...`). Na raiz deste repositório (o `docker-compose.yml` também lê as
+variáveis do RabbitMQ do `.env`):
+
+```powershell
+docker compose up -d redis
+docker compose ps   # aguarde o status (healthy)
+```
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `REDIS_HOST` | `localhost` | Host do Redis |
+| `REDIS_PORT` | `6379` | Porta do Redis |
+| `REDIS_PASSWORD` | vazio | Vazio = sem senha (só em dev) |
+| `ADEGA_CACHE_ENABLED` | `true` | `false` desliga o cache: nenhum acesso ao Redis, tudo vai ao banco |
+| `ADEGA_CACHE_DASHBOARD_TTL_SECONDS` | `30` | Validade de cada resposta no cache |
+
+Para desligar o cache (PowerShell): `$env:ADEGA_CACHE_ENABLED="false"` antes de subir o back-end.
+
+Cada resposta dos 3 endpoints traz o header `X-Cache`: `HIT` (veio do cache), `MISS` (consultou o banco e
+gravou no cache) ou `BYPASS` (cache desligado ou Redis indisponível).
+
+Para inspecionar as chaves:
+
+```powershell
+docker exec -it adega-redis redis-cli keys "*"
+docker exec -it adega-redis redis-cli ttl "<chave>"
+```
+
+As chaves seguem `adega:dashboard:<cache>:v1:inicio=...:fim=...:escopo=...:idCaixa=...` (com `limite` e
+`ordem` quando o endpoint tem esses parâmetros).

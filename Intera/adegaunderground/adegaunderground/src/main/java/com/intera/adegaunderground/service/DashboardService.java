@@ -1,5 +1,7 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.cache.DashboardCache;
+import com.intera.adegaunderground.cache.DashboardCacheKeys;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.EscopoDashboardDTO;
 import com.intera.adegaunderground.dto.MaisVendidosDashboardDTO;
@@ -51,32 +53,45 @@ public class DashboardService {
     private final CaixaRepository caixaRepository;
     private final FuncionarioRepository funcionarioRepository;
     private final Clock clock;
+    private final DashboardCache cache;
 
     @Autowired
     public DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository,
-                            FuncionarioRepository funcionarioRepository) {
-        this(queries, caixaRepository, funcionarioRepository, Clock.systemDefaultZone());
+                            FuncionarioRepository funcionarioRepository, DashboardCache cache) {
+        this(queries, caixaRepository, funcionarioRepository, Clock.systemDefaultZone(), cache);
+    }
+
+    /** Sem cache (sempre consulta o banco). */
+    DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository,
+                     FuncionarioRepository funcionarioRepository, Clock clock) {
+        this(queries, caixaRepository, funcionarioRepository, clock, DashboardCache.DESLIGADO);
     }
 
     DashboardService(DashboardQueryRepository queries, CaixaRepository caixaRepository,
-                     FuncionarioRepository funcionarioRepository, Clock clock) {
+                     FuncionarioRepository funcionarioRepository, Clock clock, DashboardCache cache) {
         this.queries = queries;
         this.caixaRepository = caixaRepository;
         this.funcionarioRepository = funcionarioRepository;
         this.clock = clock;
+        this.cache = cache;
     }
 
     /**
      * Resumo de vendas. Período: datas do calendário com as duas pontas incluídas; sem as duas datas, o dia de
      * hoje. Escopo explícito: LOJA (padrão, sem idCaixa) ou CAIXA (com idCaixa); a resposta devolve o aplicado.
      * No escopo CAIXA vale a regra de posse do caixa: sem caixa_abrir_fechar, só os próprios caixas (403).
+     * Cache: só depois das validações e da posse, com o período e o escopo já resolvidos na chave.
      */
     public ResumoVendasDashboardDTO resumoVendas(LocalDate dataInicio, LocalDate dataFim, String escopo, Integer idCaixa) {
         Periodo periodo = periodo(dataInicio, dataFim);
         LocalDate inicio = periodo.inicio();
         LocalDate fim = periodo.fim();
         EscopoDashboardDTO aplicado = escopo(escopo, idCaixa);
+        return cache.obterOuCalcular(DashboardCache.RESUMO, DashboardCacheKeys.resumo(inicio, fim, aplicado),
+                ResumoVendasDashboardDTO.class, () -> calcularResumo(inicio, fim, aplicado));
+    }
 
+    private ResumoVendasDashboardDTO calcularResumo(LocalDate inicio, LocalDate fim, EscopoDashboardDTO aplicado) {
         LocalDateTime start = inicio.atStartOfDay();
         LocalDateTime end = fim.plusDays(1).atStartOfDay();
         Integer caixa = aplicado.idCaixa();
@@ -151,6 +166,13 @@ public class DashboardService {
         }
         Periodo periodo = periodo(dataInicio, dataFim);
         EscopoDashboardDTO aplicado = escopo(escopo, idCaixa);
+        return cache.obterOuCalcular(DashboardCache.MAIS_VENDIDOS,
+                DashboardCacheKeys.maisVendidos(periodo.inicio(), periodo.fim(), aplicado, aplicadoLimite),
+                MaisVendidosDashboardDTO.class, () -> calcularMaisVendidos(periodo, aplicado, aplicadoLimite));
+    }
+
+    private MaisVendidosDashboardDTO calcularMaisVendidos(Periodo periodo, EscopoDashboardDTO aplicado,
+                                                          int aplicadoLimite) {
         LocalDateTime start = periodo.inicio().atStartOfDay();
         LocalDateTime end = periodo.fim().plusDays(1).atStartOfDay();
         Map<Integer, Object[]> devolvidos = new HashMap<>();
@@ -215,6 +237,14 @@ public class DashboardService {
             default -> throw new IllegalArgumentException("Ordem deve ser FATURAMENTO ou QUANTIDADE.");
         };
         Periodo periodo = periodo(dataInicio, dataFim);
+        return cache.obterOuCalcular(DashboardCache.RANKING_VENDEDORES,
+                DashboardCacheKeys.rankingVendedores(periodo.inicio(), periodo.fim(), aplicadaOrdem, aplicadoLimite),
+                RankingVendedoresDashboardDTO.class,
+                () -> calcularRanking(periodo, criterio, aplicadaOrdem, aplicadoLimite));
+    }
+
+    private RankingVendedoresDashboardDTO calcularRanking(Periodo periodo, Comparator<VendedorRankingDTO> criterio,
+                                                          String aplicadaOrdem, int aplicadoLimite) {
         LocalDateTime start = periodo.inicio().atStartOfDay();
         LocalDateTime end = periodo.fim().plusDays(1).atStartOfDay();
 

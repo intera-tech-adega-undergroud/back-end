@@ -1,5 +1,6 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.cache.DashboardDadosAlteradosEvent;
 import com.intera.adegaunderground.entity.EventoComboItem;
 import com.intera.adegaunderground.repository.EventoComboItemRepository;
 import com.intera.adegaunderground.config.UsuarioLogado;
@@ -11,6 +12,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +67,10 @@ public class DevolucaoParcialService {
     private final CaixaService caixaService;
     private final EntityManager entityManager;
     private final EventoComboItemRepository eventoComboItemRepository;
+
+    /** Avisa o cache do dashboard (limpo após o commit). Instanciado sem Spring (testes), não faz nada. */
+    @Autowired
+    private ApplicationEventPublisher eventos = evento -> { };
 
     public DevolucaoParcialService(EventoRepository eventoRepository, ItemEventoRepository itemEventoRepository,
                                    DevolucaoRepository devolucaoRepository,
@@ -186,6 +193,7 @@ public class DevolucaoParcialService {
 
         logger.info("devolucao_parcial devolucao={} evento={} funcionario={} forma={} valor={}",
                 devolucao.getIdDevolucao(), idEvento, ator.getIdFuncionario(), forma.getCodigo(), valorTotal);
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.DEVOLUCAO_PARCIAL));
         return devolucao;
     }
 

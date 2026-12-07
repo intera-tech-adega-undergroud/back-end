@@ -2,12 +2,14 @@ package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.repository.EventoComboItemRepository;
 import com.intera.adegaunderground.entity.EventoComboItem;
+import com.intera.adegaunderground.cache.DashboardDadosAlteradosEvent;
 import com.intera.adegaunderground.dto.*;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.entity.*;
 import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
@@ -80,6 +82,10 @@ public class EventoService {
     private EventoComboItemRepository eventoComboItemRepository;
 
     private final EstoqueNotifier estoqueNotifier;
+
+    /** Avisa o cache do dashboard (limpo após o commit). Instanciado sem Spring (testes), não faz nada. */
+    @Autowired
+    private ApplicationEventPublisher eventos = evento -> { };
 
     public EventoService(EstoqueNotifier estoqueNotifier) {
         this.estoqueNotifier = estoqueNotifier;
@@ -450,6 +456,7 @@ public class EventoService {
             }
         }
 
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.VENDA_REGISTRADA));
         return eventoSalvo;
     }
 

@@ -1,5 +1,6 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.cache.DashboardDadosAlteradosEvent;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.CancelarRecebimentoDTO;
 import com.intera.adegaunderground.dto.PagamentoFiadoDTO;
@@ -22,6 +23,8 @@ import com.intera.adegaunderground.repository.FormaPagamentoRepository;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +58,10 @@ public class RecebimentoFiadoService {
     private final EventoRepository eventoRepository;
     private final EventoPagamentoRepository eventoPagamentoRepository;
     private final FuncionarioRepository funcionarioRepository;
+
+    /** Avisa o cache do dashboard (limpo após o commit). Instanciado sem Spring (testes), não faz nada. */
+    @Autowired
+    private ApplicationEventPublisher eventos = evento -> { };
 
     public RecebimentoFiadoService(ClienteRepository clienteRepository,
                                    CaixaRepository caixaRepository,
@@ -123,6 +130,7 @@ public class RecebimentoFiadoService {
                 salvo.getIdEvento(), cliente.getIdCliente(), caixa.getIdCaixa(), ator.getIdFuncionario(),
                 forma.getCodigo(), valor, saldoAnterior, saldoPosterior);
 
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.RECEBIMENTO_FIADO));
         return new RecebimentoFiadoDTO(salvo.getIdEvento(), cliente.getIdCliente(), cliente.getNome(), valor,
                 forma.getCodigo(), forma.getDescricao(), caixa.getIdCaixa(), ator.getIdFuncionario(),
                 ator.getNomeUsuario(), observacao, salvo.getDataHoraEvento(), saldoAnterior, saldoPosterior);
@@ -190,6 +198,7 @@ public class RecebimentoFiadoService {
                 saldoPosterior);
 
         Funcionario autor = recebimento.getFuncionario();
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.RECEBIMENTO_FIADO_CANCELADO));
         return new RecebimentoFiadoDTO(recebimento.getIdEvento(), idCliente, cliente.getNome(), valor,
                 forma == null ? null : forma.getCodigo(),
                 forma == null ? recebimento.getFormaPagamento() : forma.getDescricao(),

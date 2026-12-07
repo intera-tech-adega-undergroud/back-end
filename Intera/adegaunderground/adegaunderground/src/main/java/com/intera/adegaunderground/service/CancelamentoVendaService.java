@@ -1,5 +1,6 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.cache.DashboardDadosAlteradosEvent;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.CancelarVendaDTO;
 import com.intera.adegaunderground.entity.*;
@@ -8,6 +9,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +52,10 @@ public class CancelamentoVendaService {
     private final DevolucaoRepository devolucaoRepository;
     private final SaldoDevedorService saldoDevedorService;
     private final EntityManager entityManager;
+
+    /** Avisa o cache do dashboard (limpo após o commit). Instanciado sem Spring (testes), não faz nada. */
+    @Autowired
+    private ApplicationEventPublisher eventos = evento -> { };
 
     public CancelamentoVendaService(EventoRepository eventoRepository,
                                     EventoPagamentoRepository eventoPagamentoRepository,
@@ -113,6 +120,7 @@ public class CancelamentoVendaService {
         venda.setMotivoCancelamento(motivo);
         venda.setFuncionarioCancelamento(ator);
         logger.info("venda_cancelada evento={} funcionario={}", idEvento, ator.getIdFuncionario());
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.VENDA_CANCELADA));
         return eventoRepository.save(venda);
     }
 

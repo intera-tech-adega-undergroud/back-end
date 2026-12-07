@@ -213,7 +213,8 @@ public class SecurityConfig {
         );
 
         configuration.setExposedHeaders(
-                Arrays.asList("Authorization")
+                // X-Cache: HIT/MISS/BYPASS do cache Redis do dashboard, legível pelo front.
+                Arrays.asList("Authorization", "X-Cache")
         );
 
         configuration.setAllowCredentials(true);

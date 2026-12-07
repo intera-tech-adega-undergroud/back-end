@@ -1,5 +1,6 @@
 package com.intera.adegaunderground.service;
 
+import com.intera.adegaunderground.cache.DashboardDadosAlteradosEvent;
 import com.intera.adegaunderground.config.UsuarioLogado;
 import com.intera.adegaunderground.dto.CaixaDTO;
 import com.intera.adegaunderground.dto.CursorPage;
@@ -22,6 +23,8 @@ import com.intera.adegaunderground.repository.ResumoCaixa;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
 import com.intera.adegaunderground.dto.ResponsavelDTO;
 import com.intera.adegaunderground.dto.TotalFormaPagamentoDTO;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +48,10 @@ public class CaixaService {
     private final EventoPagamentoRepository eventoPagamentoRepository;
     private final MovimentoCaixaRepository movimentoCaixaRepository;
     private final CursorQueryRepository cursorQueryRepository;
+
+    /** Avisa o cache do dashboard (limpo após o commit). Instanciado sem Spring (testes), não faz nada. */
+    @Autowired
+    private ApplicationEventPublisher eventos = evento -> { };
 
     public CaixaService(CaixaRepository caixaRepository, FuncionarioRepository funcionarioRepository,
                         EventoPagamentoRepository eventoPagamentoRepository,
@@ -72,6 +79,7 @@ public class CaixaService {
         caixa.setAbertoEm(LocalDateTime.now());
         caixa.setFundoInicial(fundoInicial.setScale(2, RoundingMode.HALF_UP));
         caixa.setStatus(StatusCaixa.ABERTO);
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.CAIXA_ABERTO));
         return caixaRepository.save(caixa);
     }
 
@@ -100,6 +108,7 @@ public class CaixaService {
         caixa.setFechadoEm(LocalDateTime.now());
         caixa.setFechadoPor(ator);
         caixa.setStatus(StatusCaixa.FECHADO);
+        eventos.publishEvent(new DashboardDadosAlteradosEvent(DashboardDadosAlteradosEvent.CAIXA_FECHADO));
         return caixaRepository.save(caixa);
     }
 

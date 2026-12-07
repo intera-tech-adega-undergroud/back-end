@@ -22,5 +22,22 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  # Cache do dashboard (GET /eventos/dashboard/resumo, /mais-vendidos, /ranking-vendedores).
+  # Opcional: sem ele o back-end sobe e consulta o banco (X-Cache: BYPASS).
+  redis:
+    image: redis:7-alpine
+    container_name: adega-redis
+    ports:
+      - "127.0.0.1:6379:6379"     # só na máquina local
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
 volumes:
   rabbitmq-data:
+  redis-data:
