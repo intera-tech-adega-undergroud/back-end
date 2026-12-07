@@ -80,10 +80,10 @@ public class SecurityConfig {
                             "/**"
                     ).permitAll();
 
+                    // Só o login é público. POST /clientes passou a exigir vendas_registrar (regra abaixo).
                     auth.requestMatchers(
                             HttpMethod.POST,
-                            "/funcionarios/login",
-                            "/clientes"
+                            "/funcionarios/login"
                     ).permitAll();
 
                     if (swaggerPublic) {
@@ -105,6 +105,8 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.POST, "/funcionarios").hasAuthority(USUARIOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/funcionarios/*").hasAuthority(USUARIOS_EDITAR);
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/desativar", "/funcionarios/*/reativar").hasAuthority(USUARIOS_DESATIVAR);
+                    // Troca da própria senha: só autenticado. ANTES de /funcionarios/*/senha, que também casaria com "me".
+                    auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/me/senha").authenticated();
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/senha").hasAuthority(USUARIOS_RESET);
 
                     // Histórico de preços: produtos_preco (antes da regra geral de GET /produtos/**).
@@ -163,6 +165,11 @@ public class SecurityConfig {
                     auth.requestMatchers("/eventos/fiados", "/fiados/**").hasAuthority(VENDAS_REGISTRAR);
                     // D-U: extrato de fiado do cliente, mesma permissão de /fiados/** (antes da regra geral de /clientes/**).
                     auth.requestMatchers(HttpMethod.GET, "/clientes/*/fiado").hasAuthority(VENDAS_REGISTRAR);
+                    // Cadastro de clientes: mesma permissão de /fiados/**; excluir pede vendas_cancelar.
+                    auth.requestMatchers(HttpMethod.POST, "/clientes").hasAuthority(VENDAS_REGISTRAR);
+                    auth.requestMatchers(HttpMethod.GET, "/clientes", "/clientes/**").hasAuthority(VENDAS_REGISTRAR);
+                    auth.requestMatchers(HttpMethod.PUT, "/clientes/*").hasAuthority(VENDAS_REGISTRAR);
+                    auth.requestMatchers(HttpMethod.DELETE, "/clientes/*").hasAuthority(VENDAS_CANCELAR);
 
                     auth.requestMatchers(
                             "/clientes/**",

@@ -144,4 +144,7 @@ public interface EventoRepository extends JpaRepository<Evento, Long> {
     );
 
     Evento findFirstByCliente_IdClienteOrderByDataHoraEventoDesc(Integer idCliente);
+
+    /** Qualquer evento do cliente (venda, recebimento, cancelado ou não): impede excluir o cliente. */
+    boolean existsByCliente_IdCliente(Integer idCliente);
 }

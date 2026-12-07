@@ -5,6 +5,7 @@ import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
 import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
 import com.intera.adegaunderground.dto.PerfilAcessoDTO;
 import com.intera.adegaunderground.dto.RedefinirSenhaDTO;
+import com.intera.adegaunderground.dto.TrocarSenhaDTO;
 import com.intera.adegaunderground.entity.PerfilAcesso;
 import com.intera.adegaunderground.dto.FuncionarioResponseDTO;
 import com.intera.adegaunderground.dto.LoginResponseDTO;
@@ -113,6 +114,21 @@ public class FuncionarioController {
         return ResponseEntity.ok(
                 paraResposta(funcionarioService.reativar(id, authentication.getName()))
         );
+    }
+
+    @Operation(summary = "Trocar a própria senha (usuário do token; exige a senha atual)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Senha alterada"),
+            @ApiResponse(responseCode = "400", description = "Senha atual incorreta, nova senha fora da política ou igual à atual"),
+            @ApiResponse(responseCode = "401", description = "Sem login")
+    })
+    @PatchMapping("/me/senha")
+    public ResponseEntity<Void> trocarPropriaSenha(
+            @Valid @RequestBody TrocarSenhaDTO dto,
+            Authentication authentication
+    ) {
+        funcionarioService.trocarPropriaSenha(authentication.getName(), dto.senhaAtual(), dto.novaSenha());
+        return ResponseEntity.noContent().build();
     }
 
     @Operation(summary = "Redefinir a senha de um funcionário (senha temporária definida pelo administrador)")

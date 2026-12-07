@@ -91,6 +91,7 @@ class SalePaymentsTest {
                 PermissaoCodigo.VENDAS_ATRIBUIR);
         client = new Cliente();
         client.setSaldoDevedor(BigDecimal.ZERO);
+        client.setCompraFiado(true);   // venda fiado exige cliente liberado
         when(clients.findById(7)).thenReturn(Optional.of(client));
         when(events.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
@@ -300,6 +301,32 @@ class SalePaymentsTest {
         assertEquals(new BigDecimal("80.00"), event.getTotal());
         assertEquals(new BigDecimal("80.00"), client.getSaldoDevedor());
         assertEquals("FIADO", savedPayments().get(0).getFormaPagamento().getCodigo());
+    }
+
+    @Test
+    void debtSaleNeedsCustomerReleasedForCredit() {
+        client.setCompraFiado(false);
+        IllegalArgumentException total = assertThrows(IllegalArgumentException.class,
+                () -> service.salvarVenda(sale("", false, "FIADO")));
+        assertEquals("Este cliente não está liberado para comprar no fiado.", total.getMessage());
+
+        client.setCompraFiado(null);
+        IllegalArgumentException split = assertThrows(IllegalArgumentException.class, () -> service.salvarVenda(sale("""
+                ,"pagamentos":[{"forma":"PIX","valorRecebido":40},{"forma":"FIADO","valorRecebido":60}]
+                """, false, "FIADO")));
+        assertEquals("Este cliente não está liberado para comprar no fiado.", split.getMessage());
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(client.getSaldoDevedor()));
+        verify(events, never()).save(any());
+        verify(clients, never()).save(any());
+    }
+
+    @Test
+    void debtSaleWithReleasedCustomerPasses() {
+        client.setCompraFiado(true);
+        Evento event = service.salvarVenda(sale("", false, "FIADO"));
+        assertFalse(event.getPago());
+        assertEquals(new BigDecimal("100.00"), client.getSaldoDevedor());
     }
 
     @Test

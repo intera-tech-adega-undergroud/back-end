@@ -32,8 +32,8 @@ public class JwtFilter extends OncePerRequestFilter {
 
     private static final Logger securityLogger = LoggerFactory.getLogger(JwtFilter.class);
 
+    // POST /clientes deixou de ser público: o cadastro exige vendas_registrar.
     private static final Set<String> PUBLIC_PATHS = Set.of(
-            "/clientes",
             "/funcionarios/login"
     );
 

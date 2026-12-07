@@ -8,6 +8,7 @@ import com.intera.adegaunderground.entity.Permissao;
 import com.intera.adegaunderground.entity.PermissaoCodigo;
 import com.intera.adegaunderground.repository.ClienteRepository;
 import com.intera.adegaunderground.repository.FuncionarioRepository;
+import com.intera.adegaunderground.service.ClienteService;
 import com.intera.adegaunderground.service.ExtratoFiadoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,8 @@ class FiadoStatementRoutesTest {
     private ClienteRepository clienteRepository;
     @MockitoBean
     private ExtratoFiadoService extratoFiadoService;
+    @MockitoBean
+    private ClienteService clienteService;
 
     private String loginAs(String email, String... permissions) {
         Funcionario user = new Funcionario();
@@ -150,10 +153,12 @@ class FiadoStatementRoutesTest {
     }
 
     @Test
-    void otherClientRoutesKeepTheirRule() throws Exception {
-        // /clientes/** continua só autenticado; o extrato é que pede vendas_registrar.
+    void otherClientRoutesNowNeedTheSalePermission() throws Exception {
+        // GET /clientes/** passou a pedir vendas_registrar, a mesma do extrato.
         String viewer = loginAs("ver@adega.com", PermissaoCodigo.VENDAS_HISTORICO);
+        mvc.perform(get("/clientes/1").header("Authorization", viewer)).andExpect(status().isForbidden());
+        String joao = loginAs("joao@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
         when(clienteRepository.findById(1)).thenReturn(Optional.empty());
-        mvc.perform(get("/clientes/1").header("Authorization", viewer)).andExpect(status().isNotFound());
+        mvc.perform(get("/clientes/1").header("Authorization", joao)).andExpect(status().isNotFound());
     }
 }

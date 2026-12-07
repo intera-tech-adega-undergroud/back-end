@@ -332,6 +332,10 @@ public class EventoService {
         if (valorFiado.signum() > 0 && cliente == null) {
             throw new IllegalArgumentException("Venda fiado precisa de um cliente.");
         }
+        // Vale para venda fiado total e para pagamento misto com FIADO (valorFiado soma só a parte fiado).
+        if (valorFiado.signum() > 0 && !Boolean.TRUE.equals(cliente.getCompraFiado())) {
+            throw new IllegalArgumentException("Este cliente não está liberado para comprar no fiado.");
+        }
 
         Evento evento = new Evento();
         evento.setTipo(TipoEvento.VENDA);

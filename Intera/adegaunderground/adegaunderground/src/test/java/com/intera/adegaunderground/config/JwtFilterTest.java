@@ -39,11 +39,20 @@ class JwtFilterTest {
     }
 
     @Test
-    void clientsPostRemainsPublic() throws Exception {
+    void clientsPostIsNoLongerPublicAndProcessesBearerToken() throws Exception {
+        TokenService tokens = mock(TokenService.class);
+        FuncionarioRepository employees = mock(FuncionarioRepository.class);
+        Funcionario employee = new Funcionario();
+        employee.setEmail("test@example.com");
+        when(tokens.validarToken("valid")).thenReturn(employee.getEmail());
+        when(employees.findByEmail(employee.getEmail())).thenReturn(Optional.of(employee));
         JwtFilter filter = new JwtFilter();
+        ReflectionTestUtils.setField(filter, "tokenService", tokens);
+        ReflectionTestUtils.setField(filter, "funcionarioRepository", employees);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/clientes");
         request.setServletPath("/clientes");
+        request.addHeader("Authorization", "Bearer valid");
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) ->
-                assertNull(SecurityContextHolder.getContext().getAuthentication()));
+                assertNotNull(SecurityContextHolder.getContext().getAuthentication()));
     }
 }

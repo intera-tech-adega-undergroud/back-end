@@ -155,6 +155,23 @@ public class FuncionarioService {
         funcionarioRepository.saveAndFlush(alvo);
     }
 
+    /**
+     * Troca da própria senha. O usuário vem do token; a senha atual é conferida como no login (senhaConfere) e a
+     * nova (já validada pela PoliticaSenha) precisa ser diferente. Nada de senha ou hash vai para log ou resposta.
+     */
+    @Transactional
+    public void trocarPropriaSenha(String emailLogado, String senhaAtual, String novaSenha) {
+        Funcionario ator = buscarAtor(emailLogado);
+        if (senhaAtual == null || !senhaConfere(senhaAtual, ator.getSenhaCripto())) {
+            throw new IllegalArgumentException("Senha atual incorreta.");
+        }
+        if (senhaAtual.equals(novaSenha)) {
+            throw new IllegalArgumentException("A nova senha deve ser diferente da senha atual.");
+        }
+        ator.setSenhaCripto(passwordEncoder.encode(novaSenha));
+        funcionarioRepository.saveAndFlush(ator);
+    }
+
     private Funcionario buscarAtor(String email) {
         return funcionarioRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
