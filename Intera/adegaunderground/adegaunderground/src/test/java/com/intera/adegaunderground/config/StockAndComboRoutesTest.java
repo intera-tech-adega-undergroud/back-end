@@ -107,9 +107,10 @@ class StockAndComboRoutesTest {
         when(estoqueService.listarMovimentos("abc", 2, 7, "PERDA", LocalDate.of(2026, 12, 1),
                 LocalDate.of(2026, 12, 5), 4)).thenReturn(new CursorPage<>(List.of(
                 new MovimentoEstoqueDTO(81, new MovimentoEstoqueDTO.ProdutoRef(7, "Heineken"), "PERDA", -2, 10, 8,
-                        new ResponsavelDTO(4, "João Victor"), "Quebra", null, LocalDateTime.of(2026, 12, 5, 15, 0)),
+                        new ResponsavelDTO(4, "João Victor"), "Quebra", null, LocalDateTime.of(2026, 12, 5, 15, 0),
+                        new java.math.BigDecimal("14.70")),
                 new MovimentoEstoqueDTO(80, new MovimentoEstoqueDTO.ProdutoRef(7, "Heineken"), "VENDA", -1, 11, 10,
-                        null, null, 300, LocalDateTime.of(2026, 12, 5, 14, 0))), "next", true, 2));
+                        null, null, 300, LocalDateTime.of(2026, 12, 5, 14, 0), null)), "next", true, 2));
 
         mvc.perform(get("/estoque/movimentos").header("Authorization", junior)
                         .param("cursor", "abc").param("limit", "2").param("idProduto", "7").param("tipo", "PERDA")
@@ -129,6 +130,8 @@ class StockAndComboRoutesTest {
                 .andExpect(jsonPath("$.content[0].criadoEm").value("2026-12-05T15:00:00"))
                 .andExpect(jsonPath("$.content[1].responsavel").value(nullValue()))
                 .andExpect(jsonPath("$.content[1].idEvento").value(300))
+                .andExpect(jsonPath("$.content[0].custoTotal").value(14.70))
+                .andExpect(jsonPath("$.content[1].custoTotal").value(nullValue()))
                 .andExpect(jsonPath("$.nextCursor").value("next"))
                 .andExpect(jsonPath("$.hasNext").value(true))
                 .andExpect(jsonPath("$.limit").value(2));

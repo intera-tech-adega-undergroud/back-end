@@ -2,6 +2,7 @@ package com.intera.adegaunderground.repository;
 
 import com.intera.adegaunderground.entity.TipoMovimentoEstoque;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /** Linha de GET /estoque/movimentos lida pela consulta (movimento + nome do produto e do responsável). */
@@ -17,6 +18,7 @@ public record MovimentoEstoqueLinha(
         String nomeFuncionario,
         String motivo,
         Integer idEvento,
-        LocalDateTime criadoEm
+        LocalDateTime criadoEm,
+        BigDecimal custoTotal
 ) {
 }

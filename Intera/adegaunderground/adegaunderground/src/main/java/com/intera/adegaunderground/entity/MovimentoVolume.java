@@ -46,6 +46,13 @@ public class MovimentoVolume {
     @Column(name = "criado_em", nullable = false)
     private LocalDateTime criadoEm = LocalDateTime.now();
 
+    /**
+     * Valor em R$ congelado na gravação (migration 023), só em PERDA e AMOSTRA; nos demais tipos fica nulo.
+     * Nulo também quando não há custo confiável (nunca 0 por falta de custo).
+     */
+    @Column(name = "custo_total", precision = 12, scale = 2)
+    private java.math.BigDecimal custoTotal;
+
     /** Tipos que exigem funcionário e motivo não vazio (CHECK chk_movimento_volume_responsavel, migration 015). */
     public static final Set<TipoMovimentoVolume> EXIGEM_RESPONSAVEL =
             EnumSet.of(TipoMovimentoVolume.PERDA, TipoMovimentoVolume.AMOSTRA, TipoMovimentoVolume.AJUSTE);
@@ -84,4 +91,7 @@ public class MovimentoVolume {
     public void setMotivo(String motivo) { this.motivo = motivo; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
     public void setCriadoEm(LocalDateTime criadoEm) { this.criadoEm = criadoEm; }
+
+    public java.math.BigDecimal getCustoTotal() { return custoTotal; }
+    public void setCustoTotal(java.math.BigDecimal custoTotal) { this.custoTotal = custoTotal; }
 }

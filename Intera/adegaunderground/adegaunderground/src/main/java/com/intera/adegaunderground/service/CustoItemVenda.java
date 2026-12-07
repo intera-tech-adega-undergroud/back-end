@@ -26,6 +26,9 @@ import java.util.List;
  *       (componente dose usa o custo manual ou o derivado da garrafa); se algum componente ficar sem custo, o
  *       combo fica null.</li>
  * </ul>
+ * As mesmas regras dão o valor congelado das perdas e amostras nos livros de estoque e de volume
+ * ({@link #custoDeUnidades} e {@link #custoDeMl}, usados pelo {@code MovimentacaoEstoqueService}).
+ * <p>
  * O cálculo usa escala interna de {@value #ESCALA_INTERNA} casas e arredonda HALF_UP para 2 casas só no
  * resultado final (inclusive no combo, depois de somar os componentes).
  * <p>
@@ -62,6 +65,24 @@ final class CustoItemVenda {
             soma = soma.add(custo.multiply(BigDecimal.valueOf(componente.getQuantidade())));
         }
         return arredondar(soma);
+    }
+
+    /**
+     * Valor em R$ de {@code quantidade} unidades saídas do livro de estoque (perda/amostra, migration 023): custo
+     * pela regra simples (unidade, diversos; dose manual ou derivada da garrafa) × quantidade, arredondado no fim.
+     * Null sem custo confiável.
+     */
+    static BigDecimal custoDeUnidades(Produto produto, int quantidade) {
+        BigDecimal custo = produto == null ? null : custoSimples(produto);
+        return custo == null ? null : arredondar(custo.multiply(BigDecimal.valueOf(quantidade)));
+    }
+
+    /**
+     * Valor em R$ de {@code ml} saídos de uma garrafa (perda/amostra, migration 023): custo da garrafa × ml ÷
+     * volumeMl da garrafa, arredondado no fim. Null se a garrafa não tem custo ou volume (&gt; 0).
+     */
+    static BigDecimal custoDeMl(Produto garrafa, int ml) {
+        return garrafa == null ? null : arredondar(custoProporcionalDaGarrafa(garrafa, ml));
     }
 
     /** Custo sem arredondar (escala interna); null = sem custo confiável. COMBO aninhado não tem custo. */

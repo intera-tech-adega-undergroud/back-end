@@ -104,7 +104,8 @@ public class CursorQueryRepository {
                 f.nomeUsuario,
                 m.motivo,
                 m.idEvento,
-                m.criadoEm
+                m.criadoEm,
+                m.custoTotal
             )
             FROM MovimentoEstoque m
             JOIN Produto p ON p.idProduto = m.idProduto

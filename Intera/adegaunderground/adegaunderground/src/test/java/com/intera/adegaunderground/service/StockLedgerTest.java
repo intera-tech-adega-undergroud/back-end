@@ -322,7 +322,7 @@ class StockLedgerTest {
     private static MovimentoEstoqueLinha line(int id, Integer idFuncionario) {
         return new MovimentoEstoqueLinha(id, 7, "Heineken 600", TipoMovimentoEstoque.VENDA, -2, 10, 8,
                 idFuncionario, idFuncionario == null ? null : "João Victor", null, 300,
-                LocalDateTime.of(2026, 12, 5, 14, 0));
+                LocalDateTime.of(2026, 12, 5, 14, 0), null);
     }
 
     @Test

@@ -121,8 +121,12 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.PATCH, "/produtos/*/entrada").hasAuthority(ESTOQUE_ENTRADA);
                     // D-R: perda/amostra (estoque_perdas) ou ajuste (estoque_ajuste); o tipo do corpo é conferido no EstoqueService.
                     auth.requestMatchers(HttpMethod.POST, "/produtos/*/movimentos").hasAnyAuthority(ESTOQUE_PERDAS, ESTOQUE_AJUSTE);
+                    // Etapa 5: perda/amostra de drink pronto (baixa os ingredientes); o serviço confere a permissão de novo.
+                    auth.requestMatchers(HttpMethod.POST, "/drinks/*/baixas").hasAuthority(ESTOQUE_PERDAS);
                     // D-S: livro de movimentações de estoque.
                     auth.requestMatchers(HttpMethod.GET, "/estoque/movimentos").hasAuthority(ESTOQUE_HISTORICO);
+                    // Valor das perdas e amostras (migration 023): mesma permissão do histórico.
+                    auth.requestMatchers(HttpMethod.GET, "/estoque/perdas/resumo").hasAuthority(ESTOQUE_HISTORICO);
                     // D-P: composição do combo. As leituras de /combos continuam só autenticadas (como o GET /combos já era).
                     auth.requestMatchers(HttpMethod.PUT, "/combos/*/componentes").hasAuthority(PRODUTOS_CRIAR);
                     auth.requestMatchers(HttpMethod.POST, "/notas-fiscais/**").hasAuthority(ESTOQUE_ENTRADA);

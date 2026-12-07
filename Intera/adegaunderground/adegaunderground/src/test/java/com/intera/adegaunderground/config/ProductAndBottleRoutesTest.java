@@ -237,7 +237,8 @@ class ProductAndBottleRoutesTest {
     void bottleExitIsCreatedWithTheMovement() throws Exception {
         String junior = loginAs("junior@adega.com", PermissaoCodigo.ESTOQUE_PERDAS);
         when(unidadeBebidaService.registrarSaida(eq(1), any())).thenReturn(new MovimentoVolumeDTO(50, 1, "AMOSTRA",
-                -30, 900, 870, null, null, 3, "Junior", "degustação", LocalDateTime.of(2026, 12, 5, 20, 0)));
+                -30, 900, 870, null, null, 3, "Junior", "degustação", LocalDateTime.of(2026, 12, 5, 20, 0),
+                new BigDecimal("2.67")));
 
         mvc.perform(post("/unidadesBebidas/1/saidas").header("Authorization", junior)
                         .contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY))
@@ -248,7 +249,8 @@ class ProductAndBottleRoutesTest {
                 .andExpect(jsonPath("$.mlPosterior").value(870))
                 .andExpect(jsonPath("$.idFuncionario").value(3))
                 .andExpect(jsonPath("$.funcionario").value("Junior"))
-                .andExpect(jsonPath("$.motivo").value("degustação"));
+                .andExpect(jsonPath("$.motivo").value("degustação"))
+                .andExpect(jsonPath("$.custoTotal").value(2.67));
         verify(unidadeBebidaService).registrarSaida(1,
                 new com.intera.adegaunderground.dto.SaidaVolumeRequestDTO(TipoSaidaVolume.AMOSTRA, 30, "degustação"));
     }
@@ -787,7 +789,7 @@ class ProductAndBottleRoutesTest {
         when(estoqueService.registrarMovimento(eq(7), any())).thenReturn(new com.intera.adegaunderground.dto.MovimentoEstoqueDTO(
                 81, new com.intera.adegaunderground.dto.MovimentoEstoqueDTO.ProdutoRef(7, "Heineken"), "PERDA", -2, 10, 8,
                 new com.intera.adegaunderground.dto.ResponsavelDTO(4, "João Victor"), "Quebra", null,
-                LocalDateTime.of(2026, 12, 5, 15, 0)));
+                LocalDateTime.of(2026, 12, 5, 15, 0), null));
 
         mvc.perform(post("/produtos/7/movimentos").header("Authorization", loss)
                         .contentType(MediaType.APPLICATION_JSON)

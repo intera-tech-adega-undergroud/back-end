@@ -760,71 +760,15 @@ public class EventoService {
     }
 
     /**
-     * Consome {@code mlTotal} das garrafas de {@code produtoControle}: a aberta mais antiga primeiro; acabando,
-     * abre a próxima lacrada (ou uma virtual). Cada consumo vai ao livro de volume como VENDA, com
-     * {@code idProdutoVendido} (a dose ou o drink vendido).
+     * Consome {@code mlTotal} das garrafas de {@code produtoControle} (FIFO, abre a próxima lacrada ou uma
+     * virtual), com {@code idProdutoVendido} (a dose ou o drink vendido) no livro de volume como VENDA.
+     * A lógica fica em {@link ConsumoDeGarrafas}, compartilhada com a perda/amostra de drink.
      */
     private void consumirMl(Produto produtoControle, int mlTotal, Integer idProdutoVendido, ContextoVenda ctx) {
-        int mlRestante = mlTotal;
-        while (mlRestante > 0) {
-            // Leitura com trava (FOR UPDATE): outra venda simultânea espera esta terminar.
-            UnidadeBebida unidade = unidadeBebidaRepository
-                    .findFirstByProduto_IdProdutoAndStatusOrderByIdUnidadeBebidaAsc(
-                            produtoControle.getIdProduto(), StatusBebida.ABERTO)
-                    .orElse(null);
-
-            if (unidade == null) {
-                unidade = abrirGarrafa(produtoControle, ctx);
-            }
-
-            int mlAntes = unidade.getMlAtual() == null ? 0 : unidade.getMlAtual();
-            int consumido = Math.min(mlAntes, mlRestante);
-            unidade.setMlAtual(mlAntes - consumido);
-            mlRestante -= consumido;
-
-            if (consumido > 0) {
-                movimentacaoEstoqueService.registrarVolume(unidade, TipoMovimentoVolume.VENDA, -consumido,
-                        mlAntes, idProdutoVendido, ctx.idEvento(), ctx.idFuncionario());
-            }
-            if (unidade.getMlAtual() <= 0) {
-                unidade.setMlAtual(0);
-                unidade.setStatus(StatusBebida.ESGOTADA);
-                unidade.setEsgotadaEm(LocalDateTime.now());
-            }
-            unidadeBebidaRepository.save(unidade);
-        }
-    }
-
-    /**
-     * Abre uma garrafa para a venda: usa uma lacrada do estoque ou, se não houver, cria uma unidade
-     * "virtual" (estoque negativo é permitido, a venda nunca é bloqueada por saldo).
-     */
-    private UnidadeBebida abrirGarrafa(Produto produtoControle, ContextoVenda ctx) {
-        UnidadeBebida unidade = unidadeBebidaRepository
-                .findFirstByProduto_IdProdutoAndStatusAndMlAtualGreaterThanOrderByIdUnidadeBebidaAsc(
-                        produtoControle.getIdProduto(), StatusBebida.FECHADO, 0)
-                .orElse(null);
-
-        if (unidade == null) {
-            logger.warn("garrafa_virtual_criada produto={} evento={}", produtoControle.getIdProduto(), ctx.idEvento());
-            unidade = new UnidadeBebida();
-            unidade.setProduto(produtoControle);
-            unidade.setMlInicial(produtoControle.getVolumeMl());
-            unidade.setMlAtual(produtoControle.getVolumeMl());
-        }
-        unidade.setStatus(StatusBebida.ABERTO);
-        unidade.setAbertaEm(LocalDateTime.now());
-        unidade = unidadeBebidaRepository.save(unidade);
-
-        int saldoAnterior = produtoControle.getQtdUnidade();
-        produtoControle.setQtdUnidade(Math.subtractExact(saldoAnterior, 1));
-        produtoRepository.save(produtoControle);
-        movimentacaoEstoqueService.registrarEstoque(produtoControle, TipoMovimentoEstoque.ABERTURA_GARRAFA,
-                -1, saldoAnterior, ctx.idEvento(), ctx.idFuncionario());
-        movimentacaoEstoqueService.registrarVolume(unidade, TipoMovimentoVolume.ABERTURA, 0,
-                unidade.getMlAtual(), null, ctx.idEvento(), ctx.idFuncionario());
-        verificarEstoque(produtoControle);
-        return unidade;
+        new ConsumoDeGarrafas(unidadeBebidaRepository, produtoRepository, movimentacaoEstoqueService,
+                this::verificarEstoque)
+                .consumir(produtoControle, mlTotal, idProdutoVendido,
+                        ConsumoDeGarrafas.Saida.venda(ctx.idEvento(), ctx.idFuncionario()));
     }
 
     private Produto obterProdutoControleEstoque(

@@ -30,6 +30,14 @@ public interface UnidadeBebidaRepository extends JpaRepository<UnidadeBebida, In
     findFirstByProduto_IdProdutoAndStatusAndMlAtualGreaterThanOrderByIdUnidadeBebidaAsc(
             Integer idProduto, StatusBebida status, Integer mlAtual);
 
+    /**
+     * Garrafas dos produtos nos status pedidos, travadas (FOR UPDATE) em ordem crescente de id numa consulta só
+     * (perda/amostra de drink: trava antes de somar o ml disponível).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<UnidadeBebida> findByProduto_IdProdutoInAndStatusInOrderByIdUnidadeBebidaAsc(
+            java.util.Collection<Integer> idsProduto, java.util.Collection<StatusBebida> status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<UnidadeBebida>
     findFirstByProduto_IdProdutoAndStatusOrderByIdUnidadeBebidaAsc(
