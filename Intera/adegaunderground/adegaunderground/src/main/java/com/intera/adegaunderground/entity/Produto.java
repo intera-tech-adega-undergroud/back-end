@@ -41,6 +41,9 @@ public class Produto {
     @Schema(description = "Valor de compra do produto", example = "2.50")
     private Integer valorCompra;
 
+    @Schema(description = "URL da imagem do produto", example = "https://exemplo.com/heineken.png")
+    private String imagemUrl;
+
     @ManyToOne
     @JoinColumn(name = "id_categoria")
     @Schema(description = "Categoria do produto")
@@ -128,6 +131,14 @@ public class Produto {
 
     public void setValorCompra(Integer valorCompra) {
         this.valorCompra = valorCompra;
+    }
+
+    public String getImagemUrl() {
+        return imagemUrl;
+    }
+
+    public void setImagemUrl(String imagemUrl) {
+        this.imagemUrl = imagemUrl;
     }
 
     public Produto getProdutoPai() {

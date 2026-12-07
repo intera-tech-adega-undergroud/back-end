@@ -13,6 +13,7 @@ public record ProdutoRequestDTO(
         @NotNull @PositiveOrZero Integer volumeMl,
         @NotNull @PositiveOrZero Integer qtdMinima,
         @NotNull Integer qtdUnidade,
-        @NotNull CategoriaBebida categoria
+        @NotNull CategoriaBebida categoria,
+        @Size(max = 500) String imagemUrl
 ) {
 }

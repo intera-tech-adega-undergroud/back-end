@@ -72,6 +72,7 @@ public class ProdutoController {
                     produtoExistente.setVolumeMl(produto.volumeMl());
                     produtoExistente.setEmbalagem(produto.embalagem());
                     produtoExistente.setCategoria(categoria);
+                    produtoExistente.setImagemUrl(imagemOuNula(produto.imagemUrl()));
 
                     Produto atualizado = produtoRepository.save(produtoExistente);
                     return ResponseEntity.ok(atualizado);
@@ -94,6 +95,7 @@ public class ProdutoController {
         novoProduto.setQtdUnidade(produto.qtdUnidade());
         novoProduto.setQtdMinimo(produto.qtdMinima());
         novoProduto.setVolumeMl(produto.volumeMl());
+        novoProduto.setImagemUrl(imagemOuNula(produto.imagemUrl()));
 
         Produto novoProdutoResposta = produtoRepository.save(novoProduto);
         return ResponseEntity.status(201).body(novoProdutoResposta);
@@ -129,6 +131,10 @@ public class ProdutoController {
                     return ResponseEntity.ok(produtoAtualizado);
                 })
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    private String imagemOuNula(String imagemUrl) {
+        return imagemUrl == null || imagemUrl.isBlank() ? null : imagemUrl.trim();
     }
 
     private Categoria findCategory(ProdutoRequestDTO produto) {
