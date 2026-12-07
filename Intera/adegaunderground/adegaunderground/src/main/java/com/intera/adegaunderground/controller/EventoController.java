@@ -1,10 +1,13 @@
 package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.dto.FiadoDTO;
+import com.intera.adegaunderground.dto.CursorPage;
+import com.intera.adegaunderground.dto.HistoricoVendaDTO;
 import com.intera.adegaunderground.dto.VendaBigNumberDTO;
 import com.intera.adegaunderground.dto.VendaDTO;
 import com.intera.adegaunderground.entity.Evento;
 import com.intera.adegaunderground.repository.EventoRepository;
+import com.intera.adegaunderground.service.CursorPaginationService;
 import com.intera.adegaunderground.service.EventoService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -25,9 +28,22 @@ public class EventoController {
     @Autowired
     private EventoService eventoService;
 
+    @Autowired
+    private CursorPaginationService pagination;
+
     @GetMapping
     public ResponseEntity<List<Evento>> listar() {
         return ResponseEntity.ok(eventoRepository.findAll());
+    }
+
+    @GetMapping("/paginados")
+    public ResponseEntity<CursorPage<HistoricoVendaDTO>> listarVendasPaginadas(
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) LocalDate dataInicio,
+            @RequestParam(required = false) LocalDate dataFim
+    ) {
+        return ResponseEntity.ok(pagination.findSales(cursor, limit, dataInicio, dataFim));
     }
 
     @GetMapping("/vendas-mes")

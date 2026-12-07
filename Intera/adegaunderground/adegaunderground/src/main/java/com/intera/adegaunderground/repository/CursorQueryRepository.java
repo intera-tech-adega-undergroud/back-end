@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.repository;
 
 import com.intera.adegaunderground.entity.Produto;
+import com.intera.adegaunderground.entity.TipoEvento;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
 
@@ -82,6 +83,44 @@ public class CursorQueryRepository {
                 """, Object[].class)
                 .setParameter("after", after)
                 .setParameter("status", status)
+                .setParameter("start", start)
+                .setParameter("end", end)
+                .setMaxResults(limit + 1)
+                .getResultList();
+    }
+
+    public List<Object[]> findSalesAfter(
+            int after,
+            int limit,
+            TipoEvento tipo,
+            LocalDateTime start,
+            LocalDateTime end
+    ) {
+        return entityManager.createQuery("""
+                SELECT
+                    e.idEvento,
+                    e.dataHoraEvento,
+                    e.formaPagamento,
+                    e.pago,
+                    c.nome,
+                    f.nomeUsuario
+                FROM Evento e
+                LEFT JOIN e.cliente c
+                JOIN e.funcionario f
+                WHERE e.tipo = :tipo
+                  AND e.idEvento > :after
+                  AND (
+                    :start IS NULL
+                    OR e.dataHoraEvento >= :start
+                  )
+                  AND (
+                    :end IS NULL
+                    OR e.dataHoraEvento < :end
+                  )
+                ORDER BY e.idEvento ASC
+                """, Object[].class)
+                .setParameter("tipo", tipo)
+                .setParameter("after", after)
                 .setParameter("start", start)
                 .setParameter("end", end)
                 .setMaxResults(limit + 1)
