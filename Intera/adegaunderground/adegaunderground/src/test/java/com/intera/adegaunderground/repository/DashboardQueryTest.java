@@ -128,6 +128,7 @@ class DashboardQueryTest {
     @Test
     void topProductsQueryCompilesForStoreAndRegister() {
         compiles(DashboardQueryRepository.TOP_PRODUCTS_JPQL, Object[].class);
+        compiles(DashboardQueryRepository.TOP_PRODUCTS_RETURNS_JPQL, Object[].class);
     }
 
     @Test

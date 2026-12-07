@@ -134,9 +134,14 @@ public class DashboardService {
     public static final int LIMITE_MAIS_VENDIDOS_MAXIMO = 50;
 
     /**
-     * Produtos mais vendidos (item 12, desejável). Mesmo período, escopo e regra de posse do resumo; só vendas
-     * CONCLUIDAS. Quantidade = soma de item_evento.quantidade: combo conta como o próprio item (sem expandir os
-     * componentes); DRINK e BEBIDA_FRACIONADA contam em doses. Limite padrão 10, de 1 a 50 (400 fora disso).
+     * Produtos mais vendidos (item 12, desejável), LÍQUIDOS de devoluções parciais. Mesmo período, escopo e regra de
+     * posse do resumo; só vendas CONCLUIDAS (canceladas ficam fora). Quantidade = soma de item_evento.quantidade
+     * menos devolucao_item.quantidade do produto; valor = soma dos subtotais dos itens menos devolucao_item.valor.
+     * As devoluções seguem a convenção do resumo: pela data e pelo caixa DA DEVOLUÇÃO (uma devolução de hoje de
+     * uma venda de ontem desconta no ranking de hoje). Produto com quantidade líquida &lt;= 0 sai do ranking.
+     * Combo conta como o próprio item (sem expandir os componentes); DRINK e BEBIDA_FRACIONADA contam em doses.
+     * Ordem: quantidade, valor (decrescentes), nome (sem caixa), id. Limite padrão 10, de 1 a 50 (400 fora disso),
+     * aplicado depois do desconto.
      */
     public MaisVendidosDashboardDTO maisVendidos(LocalDate dataInicio, LocalDate dataFim, String escopo,
                                                  Integer idCaixa, Integer limite) {
@@ -146,17 +151,38 @@ public class DashboardService {
         }
         Periodo periodo = periodo(dataInicio, dataFim);
         EscopoDashboardDTO aplicado = escopo(escopo, idCaixa);
-        List<ProdutoMaisVendidoDTO> produtos = queries.maisVendidos(periodo.inicio().atStartOfDay(),
-                        periodo.fim().plusDays(1).atStartOfDay(), aplicado.idCaixa(), aplicadoLimite).stream()
-                .map(DashboardService::paraMaisVendido)
+        LocalDateTime start = periodo.inicio().atStartOfDay();
+        LocalDateTime end = periodo.fim().plusDays(1).atStartOfDay();
+        Map<Integer, Object[]> devolvidos = new HashMap<>();
+        for (Object[] d : queries.devolvidosPorProduto(start, end, aplicado.idCaixa())) {
+            devolvidos.put((Integer) d[0], d);
+        }
+        List<ProdutoMaisVendidoDTO> produtos = queries.maisVendidos(start, end, aplicado.idCaixa()).stream()
+                .map(r -> paraMaisVendido(r, devolvidos.get((Integer) r[0])))
+                .filter(p -> p.quantidade() > 0)
+                .sorted(ORDEM_MAIS_VENDIDOS)
+                .limit(aplicadoLimite)
                 .toList();
         return new MaisVendidosDashboardDTO(aplicado, periodo.inicio(), periodo.fim(), aplicadoLimite, produtos);
     }
 
-    private static ProdutoMaisVendidoDTO paraMaisVendido(Object[] r) {
+    /** Mesma ordem de TOP_PRODUCTS_JPQL: quantidade, valor (decrescentes), nome sem caixa, id. */
+    private static final Comparator<ProdutoMaisVendidoDTO> ORDEM_MAIS_VENDIDOS =
+            Comparator.comparingLong(ProdutoMaisVendidoDTO::quantidade).reversed()
+                    .thenComparing(ProdutoMaisVendidoDTO::valor, Comparator.reverseOrder())
+                    .thenComparing(p -> p.nome() == null ? "" : p.nome().toLowerCase(Locale.ROOT))
+                    .thenComparing(ProdutoMaisVendidoDTO::idProduto, Comparator.nullsLast(Comparator.naturalOrder()));
+
+    /** Linha bruta de TOP_PRODUCTS_JPQL menos a linha de devoluções do mesmo produto (pode ser nula). */
+    private static ProdutoMaisVendidoDTO paraMaisVendido(Object[] r, Object[] devolvido) {
+        long quantidade = r[3] == null ? 0 : ((Number) r[3]).longValue();
+        BigDecimal valor = valor(r[4]);
+        if (devolvido != null) {
+            quantidade -= devolvido[1] == null ? 0 : ((Number) devolvido[1]).longValue();
+            valor = valor.subtract(valor(devolvido[2]));
+        }
         return new ProdutoMaisVendidoDTO((Integer) r[0], (String) r[1],
-                r[2] == null ? null : ((CategoriaBebida) r[2]).name(),
-                r[3] == null ? 0 : ((Number) r[3]).longValue(), valor(r[4]));
+                r[2] == null ? null : ((CategoriaBebida) r[2]).name(), quantidade, valor);
     }
 
     public static final int LIMITE_RANKING_PADRAO = 10;

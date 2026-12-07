@@ -80,10 +80,10 @@ public class DashboardQueryRepository {
             """;
 
     /**
-     * Mais vendidos: itens das vendas CONCLUIDAS do período/escopo, agrupados pelo produto vendido (o combo é o
-     * próprio item; componentes não são expandidos). [idProduto, nome, categoria (enum ou null), quantidade,
+     * Mais vendidos (BRUTO): itens das vendas CONCLUIDAS do período/escopo, agrupados pelo produto vendido (o combo
+     * é o próprio item; componentes não são expandidos). [idProduto, nome, categoria (enum ou null), quantidade,
      * valor]. Valor = subtotal gravado no item; em item antigo sem subtotal, preço gravado × quantidade.
-     * Ordem: quantidade, valor (decrescentes), nome, id.
+     * Ordem: quantidade, valor (decrescentes), nome, id. O DashboardService desconta TOP_PRODUCTS_RETURNS_JPQL.
      */
     public static final String TOP_PRODUCTS_JPQL = "SELECT p.idProduto, p.nome, c.categoria,"
             + " SUM(i.quantidade) AS qtd,"
@@ -92,6 +92,17 @@ public class DashboardQueryRepository {
             + " WHERE " + VENDAS_VALIDAS
             + " GROUP BY p.idProduto, p.nome, c.categoria"
             + " ORDER BY qtd DESC, valor DESC, LOWER(p.nome) ASC, p.idProduto ASC";
+
+    /**
+     * Itens devolvidos por produto (devolução parcial), na convenção do resumo: pela data e pelo caixa DA
+     * DEVOLUÇÃO. [idProduto, quantidade devolvida, valor devolvido (devolucao_item.valor)].
+     */
+    public static final String TOP_PRODUCTS_RETURNS_JPQL = "SELECT di.idProduto, COALESCE(SUM(di.quantidade), 0),"
+            + " COALESCE(SUM(di.valor), 0)"
+            + " FROM DevolucaoItem di JOIN di.devolucao d"
+            + " WHERE d.criadoEm >= :start AND d.criadoEm < :end"
+            + " AND (:idCaixa IS NULL OR d.caixa.idCaixa = :idCaixa)"
+            + " GROUP BY di.idProduto";
 
     /**
      * Ranking por vendedor (só loja): vendas CONCLUIDAS do período agrupadas pelo funcionário da venda.
@@ -210,11 +221,20 @@ public class DashboardQueryRepository {
                 .getResultList();
     }
 
-    /** Até {@code limite} linhas de TOP_PRODUCTS_JPQL. */
-    public List<Object[]> maisVendidos(LocalDateTime start, LocalDateTime end, Integer idCaixa, int limite) {
+    /**
+     * Todas as linhas de TOP_PRODUCTS_JPQL (bruto, sem limite): o limite é aplicado no DashboardService depois de
+     * descontar as devoluções, porque a ordem líquida pode diferir da bruta.
+     */
+    public List<Object[]> maisVendidos(LocalDateTime start, LocalDateTime end, Integer idCaixa) {
         return entityManager.createQuery(TOP_PRODUCTS_JPQL, Object[].class)
                 .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
-                .setMaxResults(limite)
+                .getResultList();
+    }
+
+    /** Linhas de TOP_PRODUCTS_RETURNS_JPQL. */
+    public List<Object[]> devolvidosPorProduto(LocalDateTime start, LocalDateTime end, Integer idCaixa) {
+        return entityManager.createQuery(TOP_PRODUCTS_RETURNS_JPQL, Object[].class)
+                .setParameter("start", start).setParameter("end", end).setParameter("idCaixa", idCaixa)
                 .getResultList();
     }
 

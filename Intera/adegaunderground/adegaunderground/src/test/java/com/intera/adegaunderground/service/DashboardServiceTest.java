@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.dto.PontoSerieDashboardDTO;
+import com.intera.adegaunderground.dto.ProdutoMaisVendidoDTO;
 import com.intera.adegaunderground.dto.ReposicaoProdutoDTO;
 import com.intera.adegaunderground.dto.ResumoVendasDashboardDTO;
 import com.intera.adegaunderground.dto.TotalFormaPagamentoDTO;
@@ -364,7 +365,7 @@ class DashboardServiceTest {
 
     @Test
     void topProductsDefaultToTodayStoreAndTenAndMapTheRows() {
-        when(queries.maisVendidos(DAY_START, NEXT_DAY, null, 10)).thenReturn(List.of(
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, null)).thenReturn(List.of(
                 row(3, "Dose de Gin", CategoriaBebida.BEBIDA_FRACIONADA, 12L, "180.00"),
                 row(9, "Combo Gelo", CategoriaBebida.COMBO, 2L, "90.00"),
                 row(4, "Sem categoria", null, 1L, "5.00")));
@@ -387,11 +388,12 @@ class DashboardServiceTest {
     @Test
     void topProductsUseThePeriodScopeAndLimitOfTheRequest() {
         register(5, null);
-        when(queries.maisVendidos(any(), any(), any(), anyInt())).thenReturn(List.of());
+        when(queries.maisVendidos(any(), any(), any())).thenReturn(List.of());
 
         var r = service.maisVendidos(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4), "caixa", 5, 50);
 
-        verify(queries).maisVendidos(LocalDateTime.of(2026, 12, 1, 0, 0), NEXT_DAY, 5, 50);
+        verify(queries).maisVendidos(LocalDateTime.of(2026, 12, 1, 0, 0), NEXT_DAY, 5);
+        verify(queries).devolvidosPorProduto(LocalDateTime.of(2026, 12, 1, 0, 0), NEXT_DAY, 5);
         assertEquals("CAIXA", r.escopo().tipo());
         assertEquals(50, r.limite());
         assertTrue(r.produtos().isEmpty());
@@ -404,7 +406,7 @@ class DashboardServiceTest {
                     () -> service.maisVendidos(null, null, null, null, invalid));
             assertTrue(e.getMessage().contains("50"));
         }
-        verify(queries, never()).maisVendidos(any(), any(), any(), anyInt());
+        verify(queries, never()).maisVendidos(any(), any(), any());
     }
 
     @Test
@@ -415,7 +417,7 @@ class DashboardServiceTest {
                 () -> service.maisVendidos(LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 4), null, null, null));
         assertThrows(IllegalArgumentException.class, () -> service.maisVendidos(null, null, "CAIXA", null, null));
         assertThrows(IllegalArgumentException.class, () -> service.maisVendidos(null, null, "LOJA", 5, null));
-        verify(queries, never()).maisVendidos(any(), any(), any(), anyInt());
+        verify(queries, never()).maisVendidos(any(), any(), any());
     }
 
     @Test
@@ -428,7 +430,85 @@ class DashboardServiceTest {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.maisVendidos(null, null, "CAIXA", 6, null));
         assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
-        verify(queries, never()).maisVendidos(any(), any(), eq(6), anyInt());
+        verify(queries, never()).maisVendidos(any(), any(), eq(6));
+    }
+
+    // ---- Mais vendidos líquidos de devoluções parciais ----
+
+    private static Object[] returned(int id, long qty, String value) {
+        return new Object[]{id, qty, new BigDecimal(value)};
+    }
+
+    @Test
+    void topProductsWithoutReturnsStayAsTheGrossRanking() {
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, null)).thenReturn(List.of(
+                row(7, "Coca", CategoriaBebida.BEBIDA_UNIDADE, 5L, "25.00"),
+                row(3, "Dose de Gin", CategoriaBebida.BEBIDA_FRACIONADA, 2L, "30.00")));
+
+        var r = service.maisVendidos(null, null, null, null, null);
+
+        assertEquals(List.of(
+                new ProdutoMaisVendidoDTO(7, "Coca", "BEBIDA_UNIDADE", 5L, new BigDecimal("25.00")),
+                new ProdutoMaisVendidoDTO(3, "Dose de Gin", "BEBIDA_FRACIONADA", 2L, new BigDecimal("30.00"))),
+                r.produtos());
+        verify(queries).devolvidosPorProduto(DAY_START, NEXT_DAY, null);
+    }
+
+    @Test
+    void partialReturnIsDiscountedFromQuantityAndValue() {
+        // 3 Coca + 2 no fiado = 5 (R$ 25); 1 devolvida (R$ 5) ⇒ 4 e R$ 20.
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, null)).thenReturn(List.of(
+                row(7, "Coca", CategoriaBebida.BEBIDA_UNIDADE, 5L, "25.00"),
+                row(8, "Heineken", CategoriaBebida.BEBIDA_UNIDADE, 4L, "40.00")));
+        when(queries.devolvidosPorProduto(DAY_START, NEXT_DAY, null)).thenReturn(List.<Object[]>of(returned(7, 1L, "5.00")));
+
+        var r = service.maisVendidos(null, null, null, null, null);
+
+        assertEquals(List.of(
+                new ProdutoMaisVendidoDTO(8, "Heineken", "BEBIDA_UNIDADE", 4L, new BigDecimal("40.00")),
+                new ProdutoMaisVendidoDTO(7, "Coca", "BEBIDA_UNIDADE", 4L, new BigDecimal("20.00"))),
+                r.produtos());
+    }
+
+    @Test
+    void fullyReturnedProductLeavesTheRankingAndTheLimitIsAppliedAfterTheDiscount() {
+        // Bruto: Coca 5, Heineken 4, Gelo 3. Coca devolvida inteira; com limite 2 entram Heineken e Gelo.
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, null)).thenReturn(List.of(
+                row(7, "Coca", CategoriaBebida.BEBIDA_UNIDADE, 5L, "25.00"),
+                row(8, "Heineken", CategoriaBebida.BEBIDA_UNIDADE, 4L, "40.00"),
+                row(9, "Gelo", CategoriaBebida.DIVERSOS, 3L, "15.00")));
+        when(queries.devolvidosPorProduto(DAY_START, NEXT_DAY, null)).thenReturn(List.<Object[]>of(returned(7, 5L, "25.00")));
+
+        var r = service.maisVendidos(null, null, null, null, 2);
+
+        assertEquals(List.of(8, 9), r.produtos().stream().map(ProdutoMaisVendidoDTO::idProduto).toList());
+        assertEquals(2, r.limite());
+    }
+
+    @Test
+    void returnsFollowTheSummaryRuleByReturnDateAndRegister() {
+        // Devolução feita hoje, no caixa 5, de uma venda de outro dia: entra no período da devolução (como no
+        // resumo). Produto devolvido que não foi vendido no período só teria saldo negativo e não aparece.
+        register(5, null);
+        when(queries.maisVendidos(DAY_START, NEXT_DAY, 5)).thenReturn(List.<Object[]>of(
+                row(7, "Coca", CategoriaBebida.BEBIDA_UNIDADE, 3L, "15.00")));
+        when(queries.devolvidosPorProduto(DAY_START, NEXT_DAY, 5)).thenReturn(List.<Object[]>of(
+                returned(7, 2L, "10.00"), returned(8, 1L, "10.00")));
+
+        var r = service.maisVendidos(null, null, "CAIXA", 5, null);
+
+        assertEquals(List.of(new ProdutoMaisVendidoDTO(7, "Coca", "BEBIDA_UNIDADE", 1L, new BigDecimal("5.00"))),
+                r.produtos());
+        verify(queries).devolvidosPorProduto(DAY_START, NEXT_DAY, 5);
+    }
+
+    @Test
+    void topProductsQueriesKeepCancelledSalesOutAndUseTheReturnDateAndRegister() {
+        String sales = com.intera.adegaunderground.repository.DashboardQueryRepository.TOP_PRODUCTS_JPQL;
+        assertTrue(sales.contains("StatusVenda.CONCLUIDA"), sales);
+        String returns = com.intera.adegaunderground.repository.DashboardQueryRepository.TOP_PRODUCTS_RETURNS_JPQL;
+        assertTrue(returns.contains("d.criadoEm >= :start AND d.criadoEm < :end"), returns);
+        assertTrue(returns.contains("d.caixa.idCaixa = :idCaixa"), returns);
     }
 
     // ---- Ranking por vendedor ----
