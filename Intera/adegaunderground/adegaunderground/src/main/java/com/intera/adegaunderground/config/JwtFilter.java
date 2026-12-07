@@ -80,8 +80,8 @@ public class JwtFilter extends OncePerRequestFilter {
 
                     Optional<Funcionario> funcionario = funcionarioRepository.findByEmail(email);
 
-                    if (funcionario.isEmpty()) {
-                        securityLogger.warn("Token de usuário inexistente na rota {}", path);
+                    if (funcionario.isEmpty() || !funcionario.get().isAtivo()) {
+                        securityLogger.warn("Token de usuário inexistente ou inativo na rota {}", path);
                         response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido ou expirado");
                         return;
                     }

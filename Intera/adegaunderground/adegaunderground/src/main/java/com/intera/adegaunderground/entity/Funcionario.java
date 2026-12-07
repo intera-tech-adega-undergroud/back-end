@@ -44,6 +44,9 @@ public class Funcionario {
     @Schema(description = "Email do funcionário", example = "admin@adega.com")
     private String email;
 
+    @Schema(description = "Indica se o funcionário está ativo", example = "true")
+    private Boolean ativo;
+
     @JsonIgnore
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
@@ -107,5 +110,14 @@ public class Funcionario {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    // Cadastros anteriores ao campo ativo (null) são tratados como ativos.
+    public boolean isAtivo() {
+        return !Boolean.FALSE.equals(ativo);
+    }
+
+    public void setAtivo(Boolean ativo) {
+        this.ativo = ativo;
     }
 }

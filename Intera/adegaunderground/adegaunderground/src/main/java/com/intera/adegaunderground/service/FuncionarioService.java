@@ -1,6 +1,8 @@
 package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
+import com.intera.adegaunderground.dto.FuncionarioDetalheDTO;
+import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
 import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.Permissao;
 import com.intera.adegaunderground.entity.PermissaoCodigo;
@@ -52,19 +54,8 @@ public class FuncionarioService {
             }
         }
 
-        Funcionario criador = funcionarioRepository.findByEmail(emailCriador)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
-
-        // Impede que o usuário conceda mais acesso do que ele mesmo possui.
-        Set<String> doCriador = criador.getPermissoes().stream()
-                .map(Permissao::getPermissao)
-                .collect(Collectors.toSet());
-        if (!doCriador.containsAll(solicitadas)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Você não pode conceder permissões que não possui"
-            );
-        }
+        Funcionario criador = buscarUsuarioLogado(emailCriador);
+        exigirPermissoesDoUsuarioLogado(criador, solicitadas);
 
         String email = dto.email().trim().toLowerCase(Locale.ROOT);
         String cpf = dto.cpf().replaceAll("\\D", "");
@@ -84,6 +75,7 @@ public class FuncionarioService {
         novo.setCelular(celular);
         novo.setSenhaCripto(passwordEncoder.encode(dto.senha()));
         novo.setPermissoes(new HashSet<>(permissaoRepository.findByPermissaoIn(solicitadas)));
+        novo.setAtivo(true);
 
         try {
             return funcionarioRepository.saveAndFlush(novo);
@@ -92,13 +84,100 @@ public class FuncionarioService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public List<FuncionarioDetalheDTO> listar() {
+        return funcionarioRepository.findAll().stream()
+                .map(f -> FuncionarioDetalheDTO.from(f, nomesDasPermissoes(f)))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public FuncionarioDetalheDTO buscarPorId(Integer id) {
+        Funcionario funcionario = buscarFuncionario(id);
+        return FuncionarioDetalheDTO.from(funcionario, nomesDasPermissoes(funcionario));
+    }
+
+    @Transactional
+    public Funcionario atualizar(Integer id, FuncionarioEdicaoDTO dto, String emailEditor) {
+        Funcionario alvo = buscarFuncionario(id);
+        Funcionario editor = buscarUsuarioLogado(emailEditor);
+        Set<String> solicitadas = normalizarPermissoes(dto.permissoes());
+        exigirPermissoesDoUsuarioLogado(editor, solicitadas);
+
+        String email = dto.email().trim().toLowerCase(Locale.ROOT);
+        if (funcionarioRepository.existsByEmailAndIdFuncionarioNot(email, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "E-mail já cadastrado");
+        }
+
+        alvo.setNomeUsuario(dto.nome().trim() + " " + dto.sobrenome().trim());
+        alvo.setEmail(email);
+        alvo.setCelular(dto.celular().replaceAll("\\D", ""));
+        alvo.setPermissoes(new HashSet<>(permissaoRepository.findByPermissaoIn(solicitadas)));
+
+        try {
+            return funcionarioRepository.saveAndFlush(alvo);
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "E-mail já cadastrado");
+        }
+    }
+
+    @Transactional
+    public Funcionario alterarStatus(Integer id, boolean ativo, String emailEditor) {
+        Funcionario alvo = buscarFuncionario(id);
+        Funcionario editor = buscarUsuarioLogado(emailEditor);
+
+        if (!ativo && editor.getIdFuncionario().equals(alvo.getIdFuncionario())) {
+            throw new IllegalArgumentException("Você não pode desativar a própria conta");
+        }
+
+        alvo.setAtivo(ativo);
+        return funcionarioRepository.save(alvo);
+    }
+
     public Optional<Funcionario> autenticar(String email, String senha) {
         if (email == null || senha == null) {
             return Optional.empty();
         }
 
         return funcionarioRepository.findByEmail(email.trim())
+                .filter(Funcionario::isAtivo)
                 .filter(f -> senhaConfere(senha, f.getSenhaCripto()));
+    }
+
+    private Funcionario buscarFuncionario(Integer id) {
+        return funcionarioRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
+    }
+
+    private Funcionario buscarUsuarioLogado(String email) {
+        return funcionarioRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+    }
+
+    // Impede que o usuário conceda mais acesso do que ele mesmo possui.
+    private void exigirPermissoesDoUsuarioLogado(Funcionario usuario, Set<String> solicitadas) {
+        Set<String> doUsuario = usuario.getPermissoes().stream()
+                .map(Permissao::getPermissao)
+                .collect(Collectors.toSet());
+        if (!doUsuario.containsAll(solicitadas)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Você não pode conceder permissões que não possui"
+            );
+        }
+    }
+
+    private Set<String> normalizarPermissoes(List<String> permissoes) {
+        Set<String> solicitadas = permissoes.stream()
+                .map(String::trim)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        for (String codigo : solicitadas) {
+            if (!PermissaoCodigo.TODAS.contains(codigo)) {
+                throw new IllegalArgumentException("Permissão inválida: " + codigo);
+            }
+        }
+        return solicitadas;
     }
 
     public List<String> nomesDasPermissoes(Funcionario funcionario) {

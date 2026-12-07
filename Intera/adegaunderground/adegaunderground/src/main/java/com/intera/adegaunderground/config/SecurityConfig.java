@@ -90,6 +90,7 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.GET, "/funcionarios", "/funcionarios/**").hasAuthority(USUARIOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/funcionarios").hasAuthority(USUARIOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/funcionarios/**").hasAuthority(USUARIOS_EDITAR);
+                    auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/status").hasAuthority(USUARIOS_DESATIVAR);
 
                     auth.requestMatchers(HttpMethod.GET, "/produtos", "/produtos/**").hasAuthority(PRODUTOS_VER);
                     auth.requestMatchers(HttpMethod.POST, "/produtos").hasAuthority(PRODUTOS_CRIAR);

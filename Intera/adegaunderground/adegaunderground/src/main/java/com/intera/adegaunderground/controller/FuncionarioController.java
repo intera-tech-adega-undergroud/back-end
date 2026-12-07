@@ -2,7 +2,10 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.config.TokenService;
 import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
+import com.intera.adegaunderground.dto.FuncionarioDetalheDTO;
+import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
 import com.intera.adegaunderground.dto.FuncionarioResponseDTO;
+import com.intera.adegaunderground.dto.FuncionarioStatusDTO;
 import com.intera.adegaunderground.dto.LoginResponseDTO;
 import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.service.FuncionarioService;
@@ -16,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Optional;
 
 @SecurityRequirement(name = "bearerAuth")
@@ -50,6 +54,63 @@ public class FuncionarioController {
                         criado.getEmail(),
                         funcionarioService.nomesDasPermissoes(criado)
                 )
+        );
+    }
+
+    @Operation(summary = "Listar funcionários com status e permissões")
+    @ApiResponse(responseCode = "200", description = "Lista de funcionários")
+    @GetMapping
+    public ResponseEntity<List<FuncionarioDetalheDTO>> listar() {
+        return ResponseEntity.ok(funcionarioService.listar());
+    }
+
+    @Operation(summary = "Buscar um funcionário pelo id")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Funcionário encontrado"),
+            @ApiResponse(responseCode = "404", description = "Funcionário não encontrado")
+    })
+    @GetMapping("/{id}")
+    public ResponseEntity<FuncionarioDetalheDTO> buscarPorId(@PathVariable Integer id) {
+        return ResponseEntity.ok(funcionarioService.buscarPorId(id));
+    }
+
+    @Operation(summary = "Atualizar dados e permissões de um funcionário")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Funcionário atualizado"),
+            @ApiResponse(responseCode = "400", description = "Dados inválidos"),
+            @ApiResponse(responseCode = "403", description = "Sem permissão para conceder as permissões"),
+            @ApiResponse(responseCode = "404", description = "Funcionário não encontrado"),
+            @ApiResponse(responseCode = "409", description = "E-mail já cadastrado")
+    })
+    @PutMapping("/{id}")
+    public ResponseEntity<FuncionarioDetalheDTO> atualizar(
+            @PathVariable Integer id,
+            @Valid @RequestBody FuncionarioEdicaoDTO dto,
+            Authentication authentication
+    ) {
+        Funcionario atualizado = funcionarioService.atualizar(id, dto, authentication.getName());
+
+        return ResponseEntity.ok(
+                FuncionarioDetalheDTO.from(atualizado, funcionarioService.nomesDasPermissoes(atualizado))
+        );
+    }
+
+    @Operation(summary = "Ativar ou desativar um funcionário")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Status atualizado"),
+            @ApiResponse(responseCode = "400", description = "Tentativa de desativar a própria conta"),
+            @ApiResponse(responseCode = "404", description = "Funcionário não encontrado")
+    })
+    @PatchMapping("/{id}/status")
+    public ResponseEntity<FuncionarioDetalheDTO> alterarStatus(
+            @PathVariable Integer id,
+            @Valid @RequestBody FuncionarioStatusDTO dto,
+            Authentication authentication
+    ) {
+        Funcionario alterado = funcionarioService.alterarStatus(id, dto.ativo(), authentication.getName());
+
+        return ResponseEntity.ok(
+                FuncionarioDetalheDTO.from(alterado, funcionarioService.nomesDasPermissoes(alterado))
         );
     }
 

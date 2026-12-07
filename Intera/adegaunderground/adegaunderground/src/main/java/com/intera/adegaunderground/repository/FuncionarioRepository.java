@@ -16,6 +16,8 @@ public interface FuncionarioRepository extends JpaRepository<Funcionario, Intege
 
     boolean existsByEmail(String email);
 
+    boolean existsByEmailAndIdFuncionarioNot(String email, Integer idFuncionario);
+
     boolean existsByCpf(String cpf);
 
     // Funcionários anteriores ao controle de permissões, que ficariam sem acesso algum.
