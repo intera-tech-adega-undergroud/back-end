@@ -5,6 +5,10 @@ import com.intera.adegaunderground.entity.Funcionario;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * Formato do front da main. "nome"/"sobrenome" são o nome gravado dividido no primeiro espaço;
+ * "nomeCompleto" é o nome gravado inteiro (o mesmo "nome" de FuncionarioResponseDTO).
+ */
 public record FuncionarioDetalheDTO(
         Integer id,
         String nome,
@@ -12,13 +16,13 @@ public record FuncionarioDetalheDTO(
         String email,
         String celular,
         boolean ativo,
-        List<String> permissoes
+        List<String> permissoes,
+        String nomeCompleto
 ) {
 
     public static FuncionarioDetalheDTO from(Funcionario funcionario, List<String> permissoes) {
-        String[] partes = Objects.requireNonNullElse(funcionario.getNomeUsuario(), "")
-                .trim()
-                .split("\\s+", 2);
+        String nomeCompleto = Objects.requireNonNullElse(funcionario.getNomeUsuario(), "").trim();
+        String[] partes = nomeCompleto.split("\\s+", 2);
 
         return new FuncionarioDetalheDTO(
                 funcionario.getIdFuncionario(),
@@ -26,8 +30,10 @@ public record FuncionarioDetalheDTO(
                 partes.length > 1 ? partes[1] : "",
                 funcionario.getEmail(),
                 funcionario.getCelular(),
-                funcionario.isAtivo(),
-                permissoes
+                // Cadastros anteriores ao campo ativo (null) contam como ativos.
+                !Boolean.FALSE.equals(funcionario.getAtivo()),
+                permissoes,
+                nomeCompleto
         );
     }
 }

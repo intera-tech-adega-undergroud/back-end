@@ -44,8 +44,19 @@ public class Funcionario {
     @Schema(description = "Email do funcionário", example = "admin@adega.com")
     private String email;
 
-    @Schema(description = "Indica se o funcionário está ativo", example = "true")
-    private Boolean ativo;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @Column(nullable = false)
+    @Schema(description = "false = funcionário desativado (não consegue entrar no sistema)")
+    private Boolean ativo = true;
+
+    @JsonIgnore
+    @Column(name = "desativado_em")
+    private java.time.LocalDateTime desativadoEm;
+
+    public Boolean getAtivo() { return ativo; }
+    public void setAtivo(Boolean ativo) { this.ativo = ativo; }
+    public java.time.LocalDateTime getDesativadoEm() { return desativadoEm; }
+    public void setDesativadoEm(java.time.LocalDateTime desativadoEm) { this.desativadoEm = desativadoEm; }
 
     @JsonIgnore
     @ManyToMany(fetch = FetchType.LAZY)
@@ -110,14 +121,5 @@ public class Funcionario {
 
     public void setEmail(String email) {
         this.email = email;
-    }
-
-    // Cadastros anteriores ao campo ativo (null) são tratados como ativos.
-    public boolean isAtivo() {
-        return !Boolean.FALSE.equals(ativo);
-    }
-
-    public void setAtivo(Boolean ativo) {
-        this.ativo = ativo;
     }
 }

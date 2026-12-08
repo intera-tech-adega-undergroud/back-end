@@ -32,8 +32,8 @@ public class JwtFilter extends OncePerRequestFilter {
 
     private static final Logger securityLogger = LoggerFactory.getLogger(JwtFilter.class);
 
+    // POST /clientes deixou de ser público: o cadastro exige vendas_registrar.
     private static final Set<String> PUBLIC_PATHS = Set.of(
-            "/clientes",
             "/funcionarios/login"
     );
 
@@ -80,9 +80,9 @@ public class JwtFilter extends OncePerRequestFilter {
 
                     Optional<Funcionario> funcionario = funcionarioRepository.findByEmail(email);
 
-                    if (funcionario.isEmpty() || !funcionario.get().isAtivo()) {
-                        securityLogger.warn("Token de usuário inexistente ou inativo na rota {}", path);
-                        response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido ou expirado");
+                    if (funcionario.isEmpty() || Boolean.FALSE.equals(funcionario.get().getAtivo())) {
+                        securityLogger.warn("Token de usuário inexistente ou desativado na rota {}", path);
+                        rejeitar(response, "Token inválido ou expirado");
                         return;
                     }
 
@@ -106,17 +106,24 @@ public class JwtFilter extends OncePerRequestFilter {
                             .setAuthentication(authentication);
                 } else {
                     securityLogger.warn("Tentativa com token inválido na rota {}", path);
-                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido ou expirado");
+                    rejeitar(response, "Token inválido ou expirado");
                     return;
                 }
 
             } catch (RuntimeException e) {
                 securityLogger.warn("Falha de autenticação JWT na rota {}", path, e);
-                response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Falha de autenticação");
+                rejeitar(response, "Falha de autenticação");
                 return;
             }
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private void rejeitar(HttpServletResponse response, String mensagem) throws IOException {
+        // setStatus (e não sendError) evita o redirecionamento para /error, que é protegido e viraria 403.
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"message\":\"" + mensagem + "\"}");
     }
 }

@@ -41,8 +41,23 @@ public class Produto {
     @Schema(description = "Valor de compra do produto", example = "2.50")
     private Integer valorCompra;
 
-    @Schema(description = "URL da imagem do produto", example = "https://exemplo.com/heineken.png")
-    private String imagemUrl;
+    /** URL (http/https) da imagem do produto; tbl_produto.imagem é VARCHAR(255) NULL (migration 010). */
+    @Column(name = "imagem", length = 255)
+    @Schema(description = "URL da imagem do produto (http/https)", example = "https://cdn.exemplo.com/heineken.png")
+    private String imagem;
+
+    @Column(name = "custo_unitario", precision = 10, scale = 2)
+    @Schema(description = "Custo unitário de compra (em reais, com centavos)", example = "2.50")
+    private BigDecimal custoUnitario;
+
+    /** Controle de concorrência otimista (coluna versao). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Version
+    private Integer versao;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "preco_alterado_por")
+    private Integer precoAlteradoPor;
 
     @ManyToOne
     @JoinColumn(name = "id_categoria")
@@ -133,14 +148,6 @@ public class Produto {
         this.valorCompra = valorCompra;
     }
 
-    public String getImagemUrl() {
-        return imagemUrl;
-    }
-
-    public void setImagemUrl(String imagemUrl) {
-        this.imagemUrl = imagemUrl;
-    }
-
     public Produto getProdutoPai() {
         return produtoPai;
     }
@@ -148,4 +155,19 @@ public class Produto {
     public void setProdutoPai(Produto produtoPai) {
         this.produtoPai = produtoPai;
     }
+
+    public String getImagem() { return imagem; }
+    public void setImagem(String imagem) { this.imagem = imagem; }
+
+    /** Só leitura, para o front da main: mesmo valor de "imagem" (sem coluna nem campo próprios). */
+    @com.fasterxml.jackson.annotation.JsonGetter("imagemUrl")
+    @Schema(description = "Alias de leitura de imagem", accessMode = Schema.AccessMode.READ_ONLY)
+    public String getImagemUrl() { return imagem; }
+
+    public BigDecimal getCustoUnitario() { return custoUnitario; }
+    public void setCustoUnitario(BigDecimal custoUnitario) { this.custoUnitario = custoUnitario; }
+
+    /** Quem alterou o preço; o trigger de histórico lê e zera esta coluna. */
+    public Integer getPrecoAlteradoPor() { return precoAlteradoPor; }
+    public void setPrecoAlteradoPor(Integer precoAlteradoPor) { this.precoAlteradoPor = precoAlteradoPor; }
 }

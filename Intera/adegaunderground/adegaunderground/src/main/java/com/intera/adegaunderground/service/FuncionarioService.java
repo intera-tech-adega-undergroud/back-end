@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,6 +28,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class FuncionarioService {
+
+    /** Tamanho de tbl_funcionario.nome_usuario (VARCHAR(45)). */
+    static final int TAMANHO_NOME_USUARIO = 45;
 
     private final FuncionarioRepository funcionarioRepository;
     private final PermissaoRepository permissaoRepository;
@@ -44,18 +48,21 @@ public class FuncionarioService {
 
     @Transactional
     public Funcionario cadastrar(FuncionarioCadastroDTO dto, String emailCriador) {
-        Set<String> solicitadas = dto.permissoes().stream()
-                .map(String::trim)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> solicitadas = validarCodigos(dto.permissoes());
 
-        for (String codigo : solicitadas) {
-            if (!PermissaoCodigo.TODAS.contains(codigo)) {
-                throw new IllegalArgumentException("Permissão inválida: " + codigo);
-            }
+        Funcionario criador = funcionarioRepository.findByEmail(emailCriador)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+
+        // Impede que o usuário conceda mais acesso do que ele mesmo possui.
+        Set<String> doCriador = criador.getPermissoes().stream()
+                .map(Permissao::getPermissao)
+                .collect(Collectors.toSet());
+        if (!doCriador.containsAll(solicitadas)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Você não pode conceder permissões que não possui"
+            );
         }
-
-        Funcionario criador = buscarUsuarioLogado(emailCriador);
-        exigirPermissoesDoUsuarioLogado(criador, solicitadas);
 
         String email = dto.email().trim().toLowerCase(Locale.ROOT);
         String cpf = dto.cpf().replaceAll("\\D", "");
@@ -75,7 +82,6 @@ public class FuncionarioService {
         novo.setCelular(celular);
         novo.setSenhaCripto(passwordEncoder.encode(dto.senha()));
         novo.setPermissoes(new HashSet<>(permissaoRepository.findByPermissaoIn(solicitadas)));
-        novo.setAtivo(true);
 
         try {
             return funcionarioRepository.saveAndFlush(novo);
@@ -85,53 +91,160 @@ public class FuncionarioService {
     }
 
     @Transactional(readOnly = true)
-    public List<FuncionarioDetalheDTO> listar() {
-        return funcionarioRepository.findAll().stream()
-                .map(f -> FuncionarioDetalheDTO.from(f, nomesDasPermissoes(f)))
-                .toList();
+    public List<Funcionario> listar() {
+        return funcionarioRepository.findAllComPermissoes();
     }
 
+    /** Detalhe de um funcionário no formato do front da main (GET /funcionarios/{id}). */
     @Transactional(readOnly = true)
     public FuncionarioDetalheDTO buscarPorId(Integer id) {
-        Funcionario funcionario = buscarFuncionario(id);
+        Funcionario funcionario = funcionarioRepository.findDetalhadoById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
         return FuncionarioDetalheDTO.from(funcionario, nomesDasPermissoes(funcionario));
     }
 
     @Transactional
-    public Funcionario atualizar(Integer id, FuncionarioEdicaoDTO dto, String emailEditor) {
-        Funcionario alvo = buscarFuncionario(id);
-        Funcionario editor = buscarUsuarioLogado(emailEditor);
-        Set<String> solicitadas = normalizarPermissoes(dto.permissoes());
-        exigirPermissoesDoUsuarioLogado(editor, solicitadas);
+    public Funcionario editar(Integer id, FuncionarioEdicaoDTO dto, String emailAtor) {
+        Funcionario ator = buscarAtor(emailAtor);
+        Funcionario alvo = buscarAlvoGerenciavel(id, ator);
 
-        String email = dto.email().trim().toLowerCase(Locale.ROOT);
-        if (funcionarioRepository.existsByEmailAndIdFuncionarioNot(email, id)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "E-mail já cadastrado");
+        Set<String> solicitadas = validarCodigos(dto.permissoes());
+        if (!codigosDe(ator).containsAll(solicitadas)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Você não pode conceder permissões que não possui"
+            );
         }
 
-        alvo.setNomeUsuario(dto.nome().trim() + " " + dto.sobrenome().trim());
-        alvo.setEmail(email);
+        boolean perderiaGestao = codigosDe(alvo).contains(PermissaoCodigo.USUARIOS_EDITAR)
+                && !solicitadas.contains(PermissaoCodigo.USUARIOS_EDITAR);
+        if (perderiaGestao) {
+            garantirOutroGestor(alvo);
+        }
+
+        alvo.setNomeUsuario(nomeCompleto(dto));
         alvo.setCelular(dto.celular().replaceAll("\\D", ""));
         alvo.setPermissoes(new HashSet<>(permissaoRepository.findByPermissaoIn(solicitadas)));
+        return funcionarioRepository.saveAndFlush(alvo);
+    }
 
-        try {
-            return funcionarioRepository.saveAndFlush(alvo);
-        } catch (DataIntegrityViolationException e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "E-mail já cadastrado");
+    // Sobrenome opcional (contrato da main): quando vem, grava "nome sobrenome", dentro do tamanho da coluna.
+    private String nomeCompleto(FuncionarioEdicaoDTO dto) {
+        String nome = dto.nome().trim();
+        if (dto.sobrenome() != null && !dto.sobrenome().isBlank()) {
+            nome = nome + " " + dto.sobrenome().trim();
         }
+        if (nome.length() > TAMANHO_NOME_USUARIO) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Nome e sobrenome juntos devem ter no máximo " + TAMANHO_NOME_USUARIO + " caracteres"
+            );
+        }
+        return nome;
     }
 
     @Transactional
-    public Funcionario alterarStatus(Integer id, boolean ativo, String emailEditor) {
-        Funcionario alvo = buscarFuncionario(id);
-        Funcionario editor = buscarUsuarioLogado(emailEditor);
+    public Funcionario desativar(Integer id, String emailAtor) {
+        Funcionario ator = buscarAtor(emailAtor);
+        Funcionario alvo = buscarAlvoGerenciavel(id, ator);
 
-        if (!ativo && editor.getIdFuncionario().equals(alvo.getIdFuncionario())) {
-            throw new IllegalArgumentException("Você não pode desativar a própria conta");
+        if (alvo.getIdFuncionario().equals(ator.getIdFuncionario())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Você não pode desativar a si mesmo");
+        }
+        if (Boolean.FALSE.equals(alvo.getAtivo())) {
+            return alvo;
+        }
+        if (codigosDe(alvo).contains(PermissaoCodigo.USUARIOS_EDITAR)) {
+            garantirOutroGestor(alvo);
         }
 
-        alvo.setAtivo(ativo);
-        return funcionarioRepository.save(alvo);
+        alvo.setAtivo(false);
+        alvo.setDesativadoEm(LocalDateTime.now());
+        return funcionarioRepository.saveAndFlush(alvo);
+    }
+
+    @Transactional
+    public Funcionario reativar(Integer id, String emailAtor) {
+        Funcionario ator = buscarAtor(emailAtor);
+        Funcionario alvo = buscarAlvoGerenciavel(id, ator);
+
+        alvo.setAtivo(true);
+        alvo.setDesativadoEm(null);
+        return funcionarioRepository.saveAndFlush(alvo);
+    }
+
+    @Transactional
+    public void redefinirSenha(Integer id, String novaSenha, String emailAtor) {
+        Funcionario ator = buscarAtor(emailAtor);
+        Funcionario alvo = buscarAlvoGerenciavel(id, ator);
+
+        alvo.setSenhaCripto(passwordEncoder.encode(novaSenha));
+        funcionarioRepository.saveAndFlush(alvo);
+    }
+
+    /**
+     * Troca da própria senha. O usuário vem do token; a senha atual é conferida como no login (senhaConfere) e a
+     * nova (já validada pela PoliticaSenha) precisa ser diferente. Nada de senha ou hash vai para log ou resposta.
+     */
+    @Transactional
+    public void trocarPropriaSenha(String emailLogado, String senhaAtual, String novaSenha) {
+        Funcionario ator = buscarAtor(emailLogado);
+        if (senhaAtual == null || !senhaConfere(senhaAtual, ator.getSenhaCripto())) {
+            throw new IllegalArgumentException("Senha atual incorreta.");
+        }
+        if (senhaAtual.equals(novaSenha)) {
+            throw new IllegalArgumentException("A nova senha deve ser diferente da senha atual.");
+        }
+        ator.setSenhaCripto(passwordEncoder.encode(novaSenha));
+        funcionarioRepository.saveAndFlush(ator);
+    }
+
+    private Funcionario buscarAtor(String email) {
+        return funcionarioRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
+    }
+
+    // Quem gerencia só alcança usuários cujo acesso cabe dentro do seu. Sem isso, um usuário com
+    // "redefinir senha" poderia assumir a conta de um administrador.
+    private Funcionario buscarAlvoGerenciavel(Integer id, Funcionario ator) {
+        Funcionario alvo = funcionarioRepository.findDetalhadoById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
+        if (!codigosDe(ator).containsAll(codigosDe(alvo))) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Você não pode gerenciar um usuário com mais permissões que você"
+            );
+        }
+        return alvo;
+    }
+
+    private void garantirOutroGestor(Funcionario alvo) {
+        boolean alvoContaComoGestor = !Boolean.FALSE.equals(alvo.getAtivo());
+        long gestores = funcionarioRepository.contarAtivosComPermissao(PermissaoCodigo.USUARIOS_EDITAR);
+        if (alvoContaComoGestor && gestores <= 1) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Deve existir ao menos um usuário ativo que possa gerenciar usuários"
+            );
+        }
+    }
+
+    private Set<String> validarCodigos(List<String> codigos) {
+        Set<String> solicitadas = codigos.stream()
+                .map(String::trim)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        for (String codigo : solicitadas) {
+            if (!PermissaoCodigo.TODAS.contains(codigo)) {
+                throw new IllegalArgumentException("Permissão inválida: " + codigo);
+            }
+        }
+        return solicitadas;
+    }
+
+    private Set<String> codigosDe(Funcionario funcionario) {
+        return funcionario.getPermissoes().stream()
+                .map(Permissao::getPermissao)
+                .collect(Collectors.toSet());
     }
 
     public Optional<Funcionario> autenticar(String email, String senha) {
@@ -140,44 +253,8 @@ public class FuncionarioService {
         }
 
         return funcionarioRepository.findByEmail(email.trim())
-                .filter(Funcionario::isAtivo)
+                .filter(f -> !Boolean.FALSE.equals(f.getAtivo()))
                 .filter(f -> senhaConfere(senha, f.getSenhaCripto()));
-    }
-
-    private Funcionario buscarFuncionario(Integer id) {
-        return funcionarioRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
-    }
-
-    private Funcionario buscarUsuarioLogado(String email) {
-        return funcionarioRepository.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso negado"));
-    }
-
-    // Impede que o usuário conceda mais acesso do que ele mesmo possui.
-    private void exigirPermissoesDoUsuarioLogado(Funcionario usuario, Set<String> solicitadas) {
-        Set<String> doUsuario = usuario.getPermissoes().stream()
-                .map(Permissao::getPermissao)
-                .collect(Collectors.toSet());
-        if (!doUsuario.containsAll(solicitadas)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Você não pode conceder permissões que não possui"
-            );
-        }
-    }
-
-    private Set<String> normalizarPermissoes(List<String> permissoes) {
-        Set<String> solicitadas = permissoes.stream()
-                .map(String::trim)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-
-        for (String codigo : solicitadas) {
-            if (!PermissaoCodigo.TODAS.contains(codigo)) {
-                throw new IllegalArgumentException("Permissão inválida: " + codigo);
-            }
-        }
-        return solicitadas;
     }
 
     public List<String> nomesDasPermissoes(Funcionario funcionario) {

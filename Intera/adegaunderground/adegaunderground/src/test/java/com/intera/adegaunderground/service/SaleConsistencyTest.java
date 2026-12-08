@@ -4,9 +4,13 @@ import com.intera.adegaunderground.dto.VendaDTO;
 import com.intera.adegaunderground.entity.*;
 import com.intera.adegaunderground.observer.EstoqueNotifier;
 import com.intera.adegaunderground.repository.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -25,10 +29,22 @@ class SaleConsistencyTest {
     private ItemEventoRepository items;
     private ComboRepository combos;
     private UnidadeBebidaRepository bottles;
+    private FormaPagamentoRepository paymentMethods;
+    private EventoPagamentoRepository payments;
+
+    @AfterEach
+    void clearSecurity() {
+        SecurityContextHolder.clearContext();
+    }
 
     @BeforeEach
     void setUp() {
         service = new EventoService(mock(EstoqueNotifier.class));
+        // D-Q / item 15: sem promoção vigente (mapa vazio) e composição do combo simulada.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "promocaoAplicador",
+                mock(PromocaoAplicador.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "eventoComboItemRepository",
+                mock(com.intera.adegaunderground.repository.EventoComboItemRepository.class));
         events = mock(EventoRepository.class);
         products = mock(ProdutoRepository.class);
         items = mock(ItemEventoRepository.class);
@@ -41,7 +57,25 @@ class SaleConsistencyTest {
         ReflectionTestUtils.setField(service, "comboRepository", combos);
         ReflectionTestUtils.setField(service, "unidadeBebidaRepository", bottles);
         ReflectionTestUtils.setField(service, "funcionarioRepository", employees);
+        paymentMethods = mock(FormaPagamentoRepository.class);
+        payments = mock(EventoPagamentoRepository.class);
+        ReflectionTestUtils.setField(service, "formaPagamentoRepository", paymentMethods);
+        ReflectionTestUtils.setField(service, "entityManager", mock(jakarta.persistence.EntityManager.class));
+        ReflectionTestUtils.setField(service, "movimentacaoEstoqueService", mock(MovimentacaoEstoqueService.class));
+        ReflectionTestUtils.setField(service, "eventoPagamentoRepository", payments);
+        when(paymentMethods.findByCodigoAndAtivoTrue(any())).thenReturn(Optional.empty());
         when(employees.findById(1)).thenReturn(Optional.of(new Funcionario()));
+        // Operador logado (vem do token) e caixa aberto: toda venda exige os dois.
+        CaixaService cashRegisters = mock(CaixaService.class);
+        ReflectionTestUtils.setField(service, "caixaService", cashRegisters);
+        Caixa openRegister = new Caixa();
+        openRegister.setIdCaixa(5);
+        when(cashRegisters.exigirCaixaAberto(5)).thenReturn(openRegister);
+        Funcionario operator = new Funcionario();
+        operator.setIdFuncionario(1);
+        when(employees.findByEmail("operador@adega.com")).thenReturn(Optional.of(operator));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "operador@adega.com", null, java.util.List.of(new SimpleGrantedAuthority(PermissaoCodigo.VENDAS_REGISTRAR))));
         when(events.save(any(Evento.class))).thenAnswer(i -> {
             Evento event = i.getArgument(0);
             event.setIdEvento(1);
@@ -52,7 +86,7 @@ class SaleConsistencyTest {
 
     private VendaDTO sale(String entries) {
         return JsonMapper.builder().build().readValue("""
-                {"idFuncionario":1,"formaPagamento":"PIX","pago":true,"itens":%s}
+                {"idCaixa":5,"formaPagamento":"PIX","pago":true,"itens":%s}
                 """.formatted(entries), VendaDTO.class);
     }
 
@@ -104,6 +138,26 @@ class SaleConsistencyTest {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () ->
                 service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":1}]")));
         assertTrue(error.getMessage().contains("categoria"));
+    }
+
+    @Test
+    void saleItemKeepsASnapshotOfTheProductCost() {
+        Produto product = product(CategoriaBebida.BEBIDA_UNIDADE);
+        product.setCustoUnitario(new BigDecimal("6.40"));
+        service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":2}]"));
+        product.setCustoUnitario(new BigDecimal("9.99"));   // mudar o produto depois não muda o item gravado
+        ArgumentCaptor<ItemEvento> captor = ArgumentCaptor.forClass(ItemEvento.class);
+        verify(items).save(captor.capture());
+        assertEquals(new BigDecimal("6.40"), captor.getValue().getCustoUnitario());
+    }
+
+    @Test
+    void saleItemWithoutProductCostHasNullCost() {
+        product(CategoriaBebida.BEBIDA_UNIDADE);
+        service.salvarVenda(sale("[{\"idProduto\":1,\"quantidade\":1}]"));
+        ArgumentCaptor<ItemEvento> captor = ArgumentCaptor.forClass(ItemEvento.class);
+        verify(items).save(captor.capture());
+        assertNull(captor.getValue().getCustoUnitario());
     }
 
     @Test

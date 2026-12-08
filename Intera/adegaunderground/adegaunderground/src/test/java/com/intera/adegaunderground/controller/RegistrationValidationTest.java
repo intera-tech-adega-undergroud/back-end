@@ -42,6 +42,12 @@ class RegistrationValidationTest {
         ReflectionTestUtils.setField(clientController, "clienteRepository", clients);
         ReflectionTestUtils.setField(productController, "produtoRepository", products);
         ReflectionTestUtils.setField(productController, "categoriaRepository", categories);
+        // D-R: o POST grava pelo EstoqueService (saldo inicial > 0 vira ENTRADA; negativo não gera movimento).
+        ReflectionTestUtils.setField(productController, "estoqueService", new com.intera.adegaunderground.service.EstoqueService(
+                products, mock(com.intera.adegaunderground.service.MovimentacaoEstoqueService.class),
+                mock(com.intera.adegaunderground.repository.FuncionarioRepository.class),
+                mock(com.intera.adegaunderground.observer.EstoqueNotifier.class),
+                mock(com.intera.adegaunderground.repository.CursorQueryRepository.class)));
         ReflectionTestUtils.setField(bottleController, "unidadeBebidaRepository", bottles);
         ReflectionTestUtils.setField(bottleController, "produtoRepository", products);
         when(clients.save(any(Cliente.class))).thenAnswer(i -> i.getArgument(0));
