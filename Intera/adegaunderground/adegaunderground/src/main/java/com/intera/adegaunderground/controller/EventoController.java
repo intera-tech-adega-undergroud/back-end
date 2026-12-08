@@ -5,6 +5,7 @@ import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.DevolucaoDTO;
 import com.intera.adegaunderground.dto.DevolucaoParcialRequestDTO;
 import com.intera.adegaunderground.dto.FiadoDTO;
+import com.intera.adegaunderground.dto.HistoricoVendaDTO;
 import com.intera.adegaunderground.dto.VendaBigNumberDTO;
 import com.intera.adegaunderground.dto.VendaDTO;
 import com.intera.adegaunderground.dto.VendaDetalheDTO;
@@ -12,6 +13,7 @@ import com.intera.adegaunderground.dto.VendaHistoricoDTO;
 import com.intera.adegaunderground.entity.Evento;
 import com.intera.adegaunderground.repository.EventoRepository;
 import com.intera.adegaunderground.service.CancelamentoVendaService;
+import com.intera.adegaunderground.service.CursorPaginationService;
 import com.intera.adegaunderground.service.DevolucaoParcialService;
 import com.intera.adegaunderground.service.EventoService;
 import com.intera.adegaunderground.service.VendaConsultaService;
@@ -43,6 +45,9 @@ public class EventoController {
 
     @Autowired
     private DevolucaoParcialService devolucaoParcialService;
+
+    @Autowired
+    private CursorPaginationService pagination;
 
     @GetMapping
     public ResponseEntity<List<Evento>> listar() {
@@ -83,6 +88,17 @@ public class EventoController {
                                                          @Valid @RequestBody CancelarVendaDTO dto) {
         cancelamentoVendaService.cancelarTotal(id, dto);
         return ResponseEntity.ok(vendaConsultaService.detalhar(id));
+    }
+
+    // Contrato do front (main): vendas paginadas por cursor, da mais antiga para a mais nova.
+    @GetMapping("/paginados")
+    public ResponseEntity<CursorPage<HistoricoVendaDTO>> listarVendasPaginadas(
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) LocalDate dataInicio,
+            @RequestParam(required = false) LocalDate dataFim
+    ) {
+        return ResponseEntity.ok(pagination.findSales(cursor, limit, dataInicio, dataFim));
     }
 
     @GetMapping("/vendas-mes")

@@ -3,6 +3,8 @@ package com.intera.adegaunderground.service;
 import com.intera.adegaunderground.dto.CreditPageDTO;
 import com.intera.adegaunderground.dto.CursorPage;
 import com.intera.adegaunderground.dto.FiadoDTO;
+import com.intera.adegaunderground.dto.HistoricoVendaDTO;
+import com.intera.adegaunderground.entity.TipoEvento;
 import com.intera.adegaunderground.dto.StockProductDTO;
 import com.intera.adegaunderground.pagination.CursorCodec;
 import com.intera.adegaunderground.repository.CursorQueryRepository;
@@ -61,6 +63,60 @@ public class CursorPaginationService {
                 limit,
                 scope,
                 StockProductDTO::idProduto
+        );
+    }
+
+    public CursorPage<HistoricoVendaDTO> findSales(
+            String cursor,
+            int limit,
+            LocalDate start,
+            LocalDate end
+    ) {
+        validateLimit(limit);
+
+        if ((start == null) != (end == null)
+                || (start != null && start.isAfter(end))) {
+            throw new IllegalArgumentException(
+                    "Informe as duas datas, em ordem válida."
+            );
+        }
+
+        if (end != null && end.equals(LocalDate.MAX)) {
+            throw new IllegalArgumentException(
+                    "Data final fora do intervalo permitido."
+            );
+        }
+
+        String scope = CursorCodec.scope("sales|" + start + "|" + end);
+        int after = CursorCodec.decode(cursor, scope);
+
+        List<HistoricoVendaDTO> rows = queries.findSalesAfter(
+                        after,
+                        limit,
+                        TipoEvento.VENDA,
+                        start == null ? null : start.atStartOfDay(),
+                        end == null ? null : end.plusDays(1).atStartOfDay()
+                )
+                .stream()
+                .map(this::toSale)
+                .toList();
+
+        return CursorPage.from(
+                rows,
+                limit,
+                scope,
+                HistoricoVendaDTO::idEvento
+        );
+    }
+
+    private HistoricoVendaDTO toSale(Object[] row) {
+        return new HistoricoVendaDTO(
+                (Integer) row[0],
+                (LocalDateTime) row[1],
+                (String) row[2],
+                (Boolean) row[3],
+                (String) row[4],
+                (String) row[5]
         );
     }
 

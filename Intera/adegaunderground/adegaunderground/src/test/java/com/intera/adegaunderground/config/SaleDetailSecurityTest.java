@@ -91,6 +91,9 @@ class SaleDetailSecurityTest {
     @MockitoBean
     private DevolucaoParcialService devolucaoParcialService;
 
+    @MockitoBean
+    private com.intera.adegaunderground.service.CursorPaginationService pagination;
+
     private void loginAs(String email, String... permissions) {
         Funcionario user = new Funcionario();
         user.setEmail(email);
@@ -371,5 +374,41 @@ class SaleDetailSecurityTest {
                 .andExpect(jsonPath("$.itens[1].precoCheio").value(9.50))
                 .andExpect(jsonPath("$.itens[1].descontoPromocao").value(0))
                 .andExpect(jsonPath("$.itens[1].idPromocao").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    // Contrato da main: GET /eventos/paginados continua no ar, ao lado de /eventos/vendas/paginados.
+    @Test
+    void mainSalesCursorRouteDelegatesToPaginationAndKeepsItsJson() throws Exception {
+        loginAs("joao@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        var row = new com.intera.adegaunderground.dto.HistoricoVendaDTO(
+                12, LocalDateTime.of(2026, 12, 3, 14, 30), "PIX", true, "Maria", "Joao Victor");
+        when(pagination.findSales("abc", 5, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3)))
+                .thenReturn(new CursorPage<>(List.of(row), "prox", true, 5));
+
+        mvc.perform(get("/eventos/paginados")
+                        .param("cursor", "abc").param("limit", "5")
+                        .param("dataInicio", "2026-12-01").param("dataFim", "2026-12-03")
+                        .header("Authorization", "Bearer token-joao@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].idEvento").value(12))
+                .andExpect(jsonPath("$.content[0].formaPagamento").value("PIX"))
+                .andExpect(jsonPath("$.content[0].pago").value(true))
+                .andExpect(jsonPath("$.content[0].cliente").value("Maria"))
+                .andExpect(jsonPath("$.content[0].funcionario").value("Joao Victor"))
+                .andExpect(jsonPath("$.nextCursor").value("prox"))
+                .andExpect(jsonPath("$.hasNext").value(true));
+        verify(vendaConsultaService, never()).listarHistorico(any(), anyInt(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void mainSalesCursorRouteUsesDefaultsAndNeedsLogin() throws Exception {
+        mvc.perform(get("/eventos/paginados")).andExpect(status().isUnauthorized());
+
+        loginAs("joao@adega.com", PermissaoCodigo.VENDAS_REGISTRAR);
+        when(pagination.findSales(null, 20, null, null)).thenReturn(new CursorPage<>(List.of(), null, false, 20));
+        mvc.perform(get("/eventos/paginados").header("Authorization", "Bearer token-joao@adega.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasNext").value(false));
+        verify(pagination).findSales(null, 20, null, null);
     }
 }

@@ -159,6 +159,11 @@ public class Produto {
     public String getImagem() { return imagem; }
     public void setImagem(String imagem) { this.imagem = imagem; }
 
+    /** Só leitura, para o front da main: mesmo valor de "imagem" (sem coluna nem campo próprios). */
+    @com.fasterxml.jackson.annotation.JsonGetter("imagemUrl")
+    @Schema(description = "Alias de leitura de imagem", accessMode = Schema.AccessMode.READ_ONLY)
+    public String getImagemUrl() { return imagem; }
+
     public BigDecimal getCustoUnitario() { return custoUnitario; }
     public void setCustoUnitario(BigDecimal custoUnitario) { this.custoUnitario = custoUnitario; }
 

@@ -45,4 +45,4 @@ public interface FuncionarioRepository extends JpaRepository<Funcionario, Intege
     @Query("select f from Funcionario f where not exists " +
             "(select p.idPermissao from f.permissoes p where p.permissao in :codigos)")
     List<Funcionario> findSemPermissoesConhecidas(@Param("codigos") Collection<String> codigos);
-}
+}

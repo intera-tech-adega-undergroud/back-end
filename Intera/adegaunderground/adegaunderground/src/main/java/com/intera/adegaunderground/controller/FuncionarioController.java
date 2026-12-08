@@ -2,7 +2,9 @@ package com.intera.adegaunderground.controller;
 
 import com.intera.adegaunderground.config.TokenService;
 import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
+import com.intera.adegaunderground.dto.FuncionarioDetalheDTO;
 import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
+import com.intera.adegaunderground.dto.FuncionarioStatusDTO;
 import com.intera.adegaunderground.dto.PerfilAcessoDTO;
 import com.intera.adegaunderground.dto.RedefinirSenhaDTO;
 import com.intera.adegaunderground.dto.TrocarSenhaDTO;
@@ -82,7 +84,18 @@ public class FuncionarioController {
         );
     }
 
-    @Operation(summary = "Editar nome, telefone e permissões de um funcionário")
+    // Contrato do front (main). Rotas fixas (/responsaveis, /perfis) têm precedência sobre o {id}.
+    @Operation(summary = "Buscar um funcionário pelo id")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Funcionário encontrado"),
+            @ApiResponse(responseCode = "404", description = "Funcionário não encontrado")
+    })
+    @GetMapping("/{id}")
+    public ResponseEntity<FuncionarioDetalheDTO> buscarPorId(@PathVariable Integer id) {
+        return ResponseEntity.ok(funcionarioService.buscarPorId(id));
+    }
+
+    @Operation(summary = "Editar nome (e sobrenome opcional), telefone e permissões de um funcionário")
     @PutMapping("/{id}")
     public ResponseEntity<FuncionarioResponseDTO> editar(
             @PathVariable Integer id,
@@ -113,6 +126,30 @@ public class FuncionarioController {
     ) {
         return ResponseEntity.ok(
                 paraResposta(funcionarioService.reativar(id, authentication.getName()))
+        );
+    }
+
+    // Contrato do front (main): {ativo} delega para desativar/reativar, com as mesmas guardas.
+    @Operation(summary = "Ativar ou desativar um funcionário")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Status atualizado"),
+            @ApiResponse(responseCode = "400", description = "Campo ativo ausente"),
+            @ApiResponse(responseCode = "403", description = "Usuário alvo com mais permissões que você"),
+            @ApiResponse(responseCode = "404", description = "Funcionário não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Desativar a si mesmo ou o último gestor de usuários")
+    })
+    @PatchMapping("/{id}/status")
+    public ResponseEntity<FuncionarioDetalheDTO> alterarStatus(
+            @PathVariable Integer id,
+            @Valid @RequestBody FuncionarioStatusDTO dto,
+            Authentication authentication
+    ) {
+        Funcionario alterado = dto.ativo()
+                ? funcionarioService.reativar(id, authentication.getName())
+                : funcionarioService.desativar(id, authentication.getName());
+
+        return ResponseEntity.ok(
+                FuncionarioDetalheDTO.from(alterado, funcionarioService.nomesDasPermissoes(alterado))
         );
     }
 
@@ -184,4 +221,4 @@ public class FuncionarioController {
 
         return ResponseEntity.status(401).build();
     } // Fim do método de login
-}
+}

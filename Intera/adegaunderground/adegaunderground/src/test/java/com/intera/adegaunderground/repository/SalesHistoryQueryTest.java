@@ -106,6 +106,25 @@ class SalesHistoryQueryTest {
         }
     }
 
+    // GET /eventos/paginados (contrato da main): mesma consulta, com e sem período.
+    @Test
+    void salesAfterQueryFromMainCompiles() {
+        try (Session session = sessionFactory.openSession()) {
+            assertDoesNotThrow(() -> session
+                    .createSelectionQuery(CursorQueryRepository.SALES_AFTER_JPQL, Object[].class)
+                    .setParameter("tipo", com.intera.adegaunderground.entity.TipoEvento.VENDA)
+                    .setParameter("after", 0)
+                    .setParameter("start", LocalDateTime.of(2026, 12, 1, 0, 0))
+                    .setParameter("end", LocalDateTime.of(2026, 12, 4, 0, 0)));
+            assertDoesNotThrow(() -> session
+                    .createSelectionQuery(CursorQueryRepository.SALES_AFTER_JPQL, Object[].class)
+                    .setParameter("tipo", com.intera.adegaunderground.entity.TipoEvento.VENDA)
+                    .setParameter("after", 10)
+                    .setParameter("start", null)
+                    .setParameter("end", null));
+        }
+    }
+
     // D-N: filtros de inativos das listagens de produto compilados contra o mapeamento.
     @Test
     void productListingQueriesCompileWithTheInactiveFilter() {

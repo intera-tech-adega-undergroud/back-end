@@ -105,6 +105,8 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.POST, "/funcionarios").hasAuthority(USUARIOS_CRIAR);
                     auth.requestMatchers(HttpMethod.PUT, "/funcionarios/*").hasAuthority(USUARIOS_EDITAR);
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/desativar", "/funcionarios/*/reativar").hasAuthority(USUARIOS_DESATIVAR);
+                    // Contrato do front (main): {ativo} delega para desativar/reativar, mesma autoridade.
+                    auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/status").hasAuthority(USUARIOS_DESATIVAR);
                     // Troca da própria senha: só autenticado. ANTES de /funcionarios/*/senha, que também casaria com "me".
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/me/senha").authenticated();
                     auth.requestMatchers(HttpMethod.PATCH, "/funcionarios/*/senha").hasAuthority(USUARIOS_RESET);

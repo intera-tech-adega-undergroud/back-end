@@ -3,6 +3,7 @@ package com.intera.adegaunderground.repository;
 import com.intera.adegaunderground.entity.Caixa;
 import com.intera.adegaunderground.entity.Produto;
 import com.intera.adegaunderground.entity.StatusCaixa;
+import com.intera.adegaunderground.entity.TipoEvento;
 import com.intera.adegaunderground.entity.TipoMovimentoEstoque;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
@@ -235,6 +236,48 @@ public class CursorQueryRepository {
                 .setParameter("start", start)
                 .setParameter("end", end)
                 .setParameter("idResponsavel", idResponsavel)
+                .setMaxResults(limit + 1)
+                .getResultList();
+    }
+
+    /** Consulta de GET /eventos/paginados (main), pública para o teste que a compila contra o mapeamento. */
+    public static final String SALES_AFTER_JPQL = """
+                SELECT
+                    e.idEvento,
+                    e.dataHoraEvento,
+                    e.formaPagamento,
+                    e.pago,
+                    c.nome,
+                    f.nomeUsuario
+                FROM Evento e
+                LEFT JOIN e.cliente c
+                JOIN e.funcionario f
+                WHERE e.tipo = :tipo
+                  AND e.idEvento > :after
+                  AND (
+                    :start IS NULL
+                    OR e.dataHoraEvento >= :start
+                  )
+                  AND (
+                    :end IS NULL
+                    OR e.dataHoraEvento < :end
+                  )
+                ORDER BY e.idEvento ASC
+                """;
+
+    /** Vendas do tipo informado, da mais antiga para a mais nova (contrato de GET /eventos/paginados da main). */
+    public List<Object[]> findSalesAfter(
+            int after,
+            int limit,
+            TipoEvento tipo,
+            LocalDateTime start,
+            LocalDateTime end
+    ) {
+        return entityManager.createQuery(SALES_AFTER_JPQL, Object[].class)
+                .setParameter("tipo", tipo)
+                .setParameter("after", after)
+                .setParameter("start", start)
+                .setParameter("end", end)
                 .setMaxResults(limit + 1)
                 .getResultList();
     }

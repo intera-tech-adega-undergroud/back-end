@@ -1,6 +1,7 @@
 package com.intera.adegaunderground.service;
 
 import com.intera.adegaunderground.dto.FuncionarioCadastroDTO;
+import com.intera.adegaunderground.dto.FuncionarioDetalheDTO;
 import com.intera.adegaunderground.dto.FuncionarioEdicaoDTO;
 import com.intera.adegaunderground.entity.Funcionario;
 import com.intera.adegaunderground.entity.Permissao;
@@ -27,6 +28,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class FuncionarioService {
+
+    /** Tamanho de tbl_funcionario.nome_usuario (VARCHAR(45)). */
+    static final int TAMANHO_NOME_USUARIO = 45;
 
     private final FuncionarioRepository funcionarioRepository;
     private final PermissaoRepository permissaoRepository;
@@ -91,6 +95,14 @@ public class FuncionarioService {
         return funcionarioRepository.findAllComPermissoes();
     }
 
+    /** Detalhe de um funcionário no formato do front da main (GET /funcionarios/{id}). */
+    @Transactional(readOnly = true)
+    public FuncionarioDetalheDTO buscarPorId(Integer id) {
+        Funcionario funcionario = funcionarioRepository.findDetalhadoById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Funcionário não encontrado"));
+        return FuncionarioDetalheDTO.from(funcionario, nomesDasPermissoes(funcionario));
+    }
+
     @Transactional
     public Funcionario editar(Integer id, FuncionarioEdicaoDTO dto, String emailAtor) {
         Funcionario ator = buscarAtor(emailAtor);
@@ -110,10 +122,25 @@ public class FuncionarioService {
             garantirOutroGestor(alvo);
         }
 
-        alvo.setNomeUsuario(dto.nome().trim());
+        alvo.setNomeUsuario(nomeCompleto(dto));
         alvo.setCelular(dto.celular().replaceAll("\\D", ""));
         alvo.setPermissoes(new HashSet<>(permissaoRepository.findByPermissaoIn(solicitadas)));
         return funcionarioRepository.saveAndFlush(alvo);
+    }
+
+    // Sobrenome opcional (contrato da main): quando vem, grava "nome sobrenome", dentro do tamanho da coluna.
+    private String nomeCompleto(FuncionarioEdicaoDTO dto) {
+        String nome = dto.nome().trim();
+        if (dto.sobrenome() != null && !dto.sobrenome().isBlank()) {
+            nome = nome + " " + dto.sobrenome().trim();
+        }
+        if (nome.length() > TAMANHO_NOME_USUARIO) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Nome e sobrenome juntos devem ter no máximo " + TAMANHO_NOME_USUARIO + " caracteres"
+            );
+        }
+        return nome;
     }
 
     @Transactional

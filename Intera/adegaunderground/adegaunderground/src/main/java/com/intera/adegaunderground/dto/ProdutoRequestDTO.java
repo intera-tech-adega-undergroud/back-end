@@ -1,5 +1,6 @@
 package com.intera.adegaunderground.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.intera.adegaunderground.entity.CategoriaBebida;
 import com.intera.adegaunderground.entity.Embalagem;
 import jakarta.validation.Valid;
@@ -17,8 +18,9 @@ public record ProdutoRequestDTO(
         @NotNull @PositiveOrZero Integer qtdMinima,
         @NotNull Integer qtdUnidade,
         @NotNull CategoriaBebida categoria,
-        /** URL http/https da imagem (até 255, tamanho de tbl_produto.imagem). Ausente = mantém; "" = remove. */
-        @Size(max = 255) String imagem,
+        /** URL http/https da imagem (até 255, tamanho de tbl_produto.imagem). Ausente = mantém; "" = remove.
+         *  Aceita também "imagemUrl" (nome usado pelo front da main). */
+        @JsonAlias("imagemUrl") @Size(max = 255) String imagem,
         /** Só no PUT: true reativa (produtos_criar); false exclui (exige produtos_excluir). Ausente = mantém. */
         Boolean ativo,
         /** Custo unitário (≥ 0, até 2 casas). POST: ausente ou null = sem custo. PUT: ausente = mantém; null = limpa. */
