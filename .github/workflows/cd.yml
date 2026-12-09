@@ -33,7 +33,8 @@ jobs:
       - name: Gerar JAR com Maven
         run: |
           mvn -f Intera/adegaunderground/adegaunderground/pom.xml -B -DskipTests package
-          JAR=$(find Intera/adegaunderground/adegaunderground/target -maxdepth 1 -type f -name '.jar' ! -name '*original' -print -quit)
+          JAR=$(find Intera/adegaunderground/adegaunderground/target -maxdepth 1 -type f -name '*.jar' ! -name '*.original' -print -quit)
+          test -n "$JAR" && test -f "$JAR"
           cp "$JAR" ./app.jar
 
       - name: Login no Docker Hub
