@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: filipess021/adega-backend
+  IMAGE: SEU_USUARIO_DOCKERHUB/adega-backend
   IMAGE_TAG: ${{ github.sha }}
 
 jobs:
@@ -21,6 +21,20 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v4
+
+      - name: Configurar Java 21 e cache Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: Intera/adegaunderground/adegaunderground/pom.xml
+
+      - name: Gerar JAR com Maven
+        run: |
+          mvn -f Intera/adegaunderground/adegaunderground/pom.xml -B -DskipTests package
+          JAR=$(find Intera/adegaunderground/adegaunderground/target -maxdepth 1 -type f -name '.jar' ! -name '*original' -print -quit)
+          cp "$JAR" ./app.jar
 
       - name: Login no Docker Hub
         env:
