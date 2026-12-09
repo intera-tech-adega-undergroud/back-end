@@ -1,0 +1,78 @@
+name: CD do Backend
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: SEU_USUARIO_DOCKERHUB/adega-backend
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build-and-push:
+    name: Construir e publicar imagem
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Login no Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$DOCKERHUB_TOKEN" | docker login \
+            --username "$DOCKERHUB_USERNAME" \
+            --password-stdin
+
+      - name: Construir e publicar imagem
+        run: |
+          docker build \
+            --pull \
+            --tag "$IMAGE:$IMAGE_TAG" \
+            --tag "$IMAGE:latest" \
+            .
+          docker push "$IMAGE:$IMAGE_TAG"
+          docker push "$IMAGE:latest"
+
+      - name: Logout do Docker Hub
+        if: always()
+        run: docker logout
+
+  deploy:
+    name: Deploy Backend na EC2
+    needs: build-and-push
+    runs-on: [self-hosted, backend]
+
+    steps:
+      - name: Baixar e iniciar container
+        run: |
+          sudo docker pull "$IMAGE:$IMAGE_TAG"
+          sudo docker rm -f adega-backend 2>/dev/null || true
+          sudo docker run -d \
+            --name adega-backend \
+            --network adega-net \
+            --restart unless-stopped \
+            --env-file /opt/adega/backend.env \
+            -p 8080:8080 \
+            "$IMAGE:$IMAGE_TAG"
+
+      - name: Verificar saúde do Backend
+        run: |
+          for attempt in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/ || true)
+            if [ "$STATUS" != "000" ]; then
+              echo "Backend respondendo com HTTP $STATUS."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          sudo docker logs --tail=100 adega-backend
+          exit 1
