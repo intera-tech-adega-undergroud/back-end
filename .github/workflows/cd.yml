@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: SEU_USUARIO_DOCKERHUB/adega-backend
+  IMAGE: filipess021/adega-backend
   IMAGE_TAG: ${{ github.sha }}
 
 jobs:
